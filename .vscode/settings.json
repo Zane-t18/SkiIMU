@@ -1,0 +1,25 @@
+{
+  // Arduino sketches are C++; this gives them syntax colouring and error checking.
+  "files.associations": {
+    "*.ino": "cpp"
+  },
+  // Hide clutter in the file explorer (the files still exist on disk).
+  "files.exclude": {
+    "**/__pycache__": true,
+    "runner/jobs": true,
+    "runner/inbox": true
+  },
+  // Keep line endings consistent with the repository.
+  "files.eol": "\n",
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+  // Python: run the self-test and dashboard from the project root.
+  "python.terminal.executeInFileDir": false,
+  "python.analysis.extraPaths": ["python"],
+  // Open CSV recordings with column colouring.
+  "rainbow_csv.enable_auto_csv_lint": false,
+  // Show Git changes clearly.
+  "git.autofetch": true,
+  "git.confirmSync": false,
+  "markdown.preview.breaks": false
+}

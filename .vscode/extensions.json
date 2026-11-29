@@ -1,0 +1,12 @@
+{
+  "recommendations": [
+    "anthropic.claude-code",
+    "ms-python.python",
+    "ms-vscode.cpptools",
+    "mechatroner.rainbow-csv",
+    "ms-vscode.vscode-serial-monitor",
+    "usernamehw.errorlens",
+    "yzhang.markdown-all-in-one",
+    "mhutchie.git-graph"
+  ]
+}

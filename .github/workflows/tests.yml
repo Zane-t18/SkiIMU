@@ -1,0 +1,23 @@
+# Runs the full software self-test (tests/test_system.py) on every push and pull request.
+# Ubuntu has g++, so the firmware-in-simulator checks run too (all 23 checks).
+name: Self-test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+      - name: Run self-test
+        run: python tests/test_system.py
