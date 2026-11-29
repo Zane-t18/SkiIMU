@@ -22,7 +22,7 @@ Labels used throughout:
 |---|---|
 | The sketch builds for an Arduino Uno with the SparkFun library | **[COMPILED]** avr-gcc, Arduino AVR core 1.8.8, SparkFun ICM-20948 library 1.3.2. Flash **28,676 B (87.5 %)**, static RAM **1,238 B (60.4 %)**. |
 | Commands, duplicate-START handling, calibration pass/fail, sensor-lost handling, CSV format, session numbering | **[SIMULATED]** The *real* `.ino` code was compiled on a PC against software stand-ins for the Arduino, Wire, EEPROM and IMU. |
-| Python parser, analysis, turn detection, mounting calibration, summaries, dashboard | **[SIMULATED]** Tested on *synthetic* data made by `make_demo_data.py`, and on the sketch's own simulated output. 22 automated checks. |
+| Python parser, analysis, turn detection, mounting calibration, summaries, dashboard | **[SIMULATED]** Tested on *synthetic* data made by `make_demo_data.py`, and on the sketch's own simulated output. 32 automated checks (the dashboard pages are also checked with Streamlit's AppTest and by screenshots). |
 | Real I2C speed, real sensor values, magnetometer behaviour, USB throughput, serial port auto-detect on your OS, real timing margin | **[NOT TESTED ON HARDWARE]** |
 | Anything about real skis, real turns, real water | **Nothing measured yet.** Every biomechanics statement in Part G is a hypothesis until you validate it. |
 
@@ -351,10 +351,17 @@ Arduino IDE Serial Monitor → `CALIBRATE`, `START`, … `STOP` → click in the
 
 ## E1. Start it
 
-```
-streamlit run python/dashboard.py
-```
-A browser tab opens on your own computer (nothing is sent anywhere). The sidebar has the page selector, a **"Look at the SYNTHETIC demo data"** checkbox (try the whole tool before you have real data; these files are labelled synthetic everywhere), and the data-folder box (default `data/`).
+1. Double-click `start_dashboard.bat` (or run `streamlit run python/dashboard.py` from the project folder).
+2. A browser tab opens on your own computer (nothing is sent anywhere). Leave the black window open; closing it stops the dashboard.
+
+The dashboard has **five pages**, in this order: **Import, Analyze, Compare, Calibrate, Reference**. **Analyze is the start page** at the plain address (`http://localhost:8501`); the "/analyze" address is not used. The sidebar has the page list, the **data-source switch**, the **Present** toggle and an "Advanced" box with the data-folder path (default `data/`).
+
+* **My data** reads your recordings in `data/`.
+* **Demo · SYNTHETIC** shows made-up files so you can try everything before you have real data. Every page that shows them carries a SYNTHETIC badge.
+
+*Honest status:* the new dashboard look and pages are tested with demo data, the automated checks and screenshots (**[SIMULATED]**). The analysis numbers are unchanged from before. The Import page has only been tested against a simulated logger (see E7).
+
+![Analyze page, demo data (SYNTHETIC)](images/dashboard/analyze_1440.png)
 
 ## E2. What happens to a recording (and why each step is there)
 
@@ -381,34 +388,44 @@ A turn is **an interval where the smoothed rotation rate about the chosen axis (
 * same-direction events closer than **Merge gap** (0.25 s) are merged;
 * left and right turns are searched separately (a slalom turn changes the sign).
 
-All of these are sliders in the sidebar. The detection channel can be yaw, roll, pitch or total |ω|.
+All of these are in the **Settings** popover on the Analyze page (see E4). The detection channel can be yaw, roll, pitch or total |ω|.
 
 **What this does not tell you:** where "initiation", "apex" or "exit" are. The window is defined by thresholds; the metrics `peak time` and the three "thirds" are *descriptive* only. If you want phases, you must define them (e.g. from video) and test whether any signal feature reproduces them — see G6.
 
-**Manual alternative:** in the sidebar choose *Events → Manual*. Add one row per turn (start/end time in seconds, read from the graph or from video), or press "Fill the table with the automatically detected events" and edit them. They are saved per recording in `data/annotations/` and are used for all metrics exactly like automatic events. Use this to check the automatic detector, or whenever the detector is wrong.
+**Manual alternative:** open **Settings → Turn detection** and set *Events* to *Manual*, then use the **Session notes** tab to edit the turns. Add one row per turn (start/end time in seconds, read from the graph or from video), or press "Fill the table with the automatically detected events" and edit them. They are saved per recording in `data/annotations/` and are used for all metrics exactly like automatic events. Use this to check the automatic detector, or whenever the detector is wrong.
 
 **Known behaviour** (measured on the synthetic data, which has a made-up turn shape): detected peak yaw rates were within about ±4 % of the true peaks (ratios 0.96–1.03 over 12 turns), but the *net rotation inside the window* came out 6–21 % **below** the true turn rotation (ratios 0.79–0.94), because the slow tails below the boundary threshold are excluded. Real turns will have different tails, so treat these figures as an illustration of the effect, not as your error. Compare net rotation only between runs analysed with the same thresholds, or use manual windows.
 
 ## E4. The dashboard, page by page
 
-**Page 1 · Analyze a recording**
-1. Pick a recording (newest first) or drop a CSV on the page.
-2. Read the **data quality** box and the timing & raw-data inspector (expander) — gaps, flagged rows, raw channels.
-3. **Overview** graph: rates, accelerations and the orientation estimate with detected turns shaded. Hover for values; zoom by dragging.
-4. **Turns table** (one row per turn; "Show all metric columns" for everything; download as CSV).
-5. **Turn-to-turn consistency** (mean, sample SD, CV, min, max; magnitudes so left/right don't cancel), **rate profiles** overlaid on a 0–100 % axis, and each turn's similarity (Pearson r) to the others.
-6. **Inspect one turn**: zoom with context before/after, all metrics.
-7. **Filter sensitivity**: press the button to see how peaks and peak timing change with the cutoff (5 → 30 Hz).
-8. **Session notes and saving**: edit the notes (date, rope length, speed, conditions, technique, equipment, mount notes, notes) and press **Save this analysis to the session summary**.
+**Import** (first in the list; see E7). Reads the runs saved on the RP2040 logger and copies them to `data/raw/` after checking them. **[SIMULATED]**: tested only against a simulated logger. A box called "Other ways to add data" explains Uno recordings (`serial_logger.py`) and lets you look at a dropped CSV once (it is not saved).
 
-Saved files (plain CSV, open in Excel):
-* `data/summary/session_summary.csv` — one row per session (settings used, counts, means and SDs).
-* `data/summary/turns_all.csv` — one row per turn for every saved session.
-Re-saving the same recording **replaces** its rows (never duplicates).
+**Analyze** (start page)
+1. **Sidebar, Recordings list:** newest first, with a search box. Each row shows name, length, turn count (once analysed) and quality.
+2. **Header:** file name and session, then chips: **SYNTHETIC** (demo only), **Quality: OK / WARN / BAD · N notes** (click it to jump to the *Data quality* tab) and the mounting status. Two buttons: **Settings** and **Save to summary**.
+3. **Settings popover** (closed by default; its label says "defaults" or "changed"): *Filter* (low-pass cutoff), *Turn detection* (start threshold, minimum peak, minimum rotation, events auto/manual), *Advanced* (boundary threshold, minimum duration, merge gap, gyro bias source, channel, axis mapping, raw overlay, orientation). **Reset to defaults** puts everything back.
+4. **Number tiles:** turns found (left · right), mean turn duration, mean peak yaw rate (with SD), recording length and measured rate.
+5. **Four tabs:**
+   * **Overview:** yaw-rate chart with turns shaded (blue = left, orange = right, labelled L1, R2 ... above the chart), total-acceleration chart, and "More signals" buttons that each open one extra chart (roll rate, pitch rate, acceleration by axis, orientation estimate).
+   * **Turns (N):** table with one row per turn; "Show all metrics" toggle; download as CSV. Under it: rate profiles on a 0-100 % axis, one-turn zoom, turn-to-turn consistency, filter sensitivity.
+   * **Data quality:** one line per check with a coloured dot (sample rate, timing gaps, missing reads, checksums, header, mounting, stop summary), plus the timing and raw-data inspector.
+   * **Session notes:** the notes form (date, rope length, speed, conditions, technique, equipment, mount notes) and the manual-turn editor.
+6. Press **Save to summary** to write the analysis to:
+   * `data/summary/session_summary.csv` - one row per session (settings used, counts, means and SDs).
+   * `data/summary/turns_all.csv` - one row per turn for every saved session.
+   Re-saving the same recording **replaces** its rows (never duplicates).
 
-**Page 2 · Compare sessions** — choose sessions, direction (all/left/right) and a metric; see a per-turn trend plot and a table (n, mean, SD, min, max per session). Pick A and B for the difference B − A with a **95 % confidence interval (Welch t)** and Hedges' g. The page lists every recorded difference (rope, speed, mounting, filter, thresholds, conditions…) and warns that the comparison is not like-for-like when any differ.
+![Analyze page on a phone-width screen (demo data, SYNTHETIC)](images/dashboard/analyze_390.png)
 
-**Page 3 · Mounting calibration** — E5. **Page 4 · Definitions & cautions** — the same text as `python/DEFINITIONS.md`.
+**Compare** - choose sessions, direction (all/left/right) and a metric. Tiles show the A mean, B mean and B - A with a **95 % confidence interval (Welch t)** and Hedges' g. The list of recorded differences (rope, speed, mounting, filter, thresholds, conditions) stays prominent, with a warning when the comparison is not like-for-like. The explanation of the statistics is in an expander.
+
+**Calibrate** - the mounting calibration (E5). It opens on the newest file whose name contains `cal`, otherwise the newest file.
+
+**Reference** - `python/DEFINITIONS.md` shown as a page, plus a short "How to read the dashboard".
+
+**Present mode** (switch in the sidebar) is for showing the work to other people. It hides the Settings and download buttons, adds a one-line plain-English caption under every chart and tile, and uses larger type. The SYNTHETIC badge stays. It stays on while you move between pages.
+
+**Fonts:** the theme loads its fonts (Inter, IBM Plex Mono) from Google Fonts. Offline, the browser uses its default font instead. This is harmless.
 
 **Without a browser:** `python python/analyze_cli.py data/raw/FILE.csv --mounting data/config/mounting.json --save --root data --html report.html` prints the same tables, saves the summary, and writes a self-contained HTML report. It uses the same functions, so the numbers match the dashboard.
 
@@ -435,6 +452,46 @@ The chip's own X/Y/Z axes are printed on the breakout. **You do not need them to
 * Fill the notes every time: **rope length, boat speed, water/weather, technique focus, equipment setup, sensor mount notes**. They are the only way to know *why* two sessions differ later.
 * Review raw data any time: the inspector expander, or open the CSV (D6).
 * Everything stays on your computer in `data/`. Back it up like any project file.
+
+## E7. Import runs from the RP2040 logger
+
+*Status: [SIMULATED]. The Import page is tested only against a simulated logger. It is an open bench test until you run it with the real RP2040.*
+
+1. Plug the logger into the PC with a **data** USB cable (some cables only charge).
+2. Close the Arduino IDE **Serial Monitor** (and `serial_logger.py`). Only one program can use the port.
+3. Make sure the recording on the logger is **stopped**.
+4. Start the dashboard (`start_dashboard.bat`) and set the data source to **My data**.
+5. Open the **Import** page. It shows a hint and does not look for the logger by itself; press **Connect and read runs** to start the search. The page shows the firmware version and port, then a table of the runs on the board (length, rows, stopped by, and **New** or **Already imported**). Already-imported runs are unticked.
+6. Tick the runs you want and press **Import N runs**.
+7. The result card shows, per run, whether the file CRC-32, the row CRC-8 checks and the row count passed. A run that fails is shown in red and is **not** saved as good. Files are saved as `data/raw/RP2040_sNNNN.csv` plus a `.meta.json`.
+8. Press **Analyze the newest run**.
+
+![Import page (demo state)](images/dashboard/import_1440.png)
+
+**The page never deletes runs from the logger.** To free space on the logger, use the command line as before (it deletes a run only after its copy passed all checks):
+
+```
+python python/pull_runs.py               copy new runs, keep them on the board
+python python/pull_runs.py --list        only show what is on the board
+python python/pull_runs.py --delete      copy, check, then delete from the board
+python python/pull_runs.py --port COM5   choose the port yourself (--ports lists them)
+```
+
+If the page says no board was found, check the cable. If it says the port is busy, close the Serial Monitor.
+
+## E8. Use the dashboard from your phone at the lake
+
+The dashboard runs on the laptop; the phone only shows it in its browser.
+
+1. Take the laptop to the lake.
+2. Connect the laptop and the phone to the **same Wi-Fi**, or turn on the phone's **hotspot** and connect the laptop to it.
+3. Double-click `start_dashboard.bat`.
+4. In the black window, find the line **Network URL: http://192.168.x.x:8501** (the numbers differ).
+5. Type that address into the phone's browser.
+6. The first time, Windows Firewall asks whether Python may communicate on the network. Tick **Private networks** and press **Allow**. If the hotspot network is set to *Public*, change it to *Private* in Windows Wi-Fi settings, or also allow *Public*.
+7. Keep the laptop awake and plugged in.
+
+The pages are laid out for a phone (about 390 px wide): the sidebar starts collapsed, tiles stack, charts fill the width and tables scroll sideways. This is tested with screenshots at that width (simulated), not yet at the lake.
 
 ---
 

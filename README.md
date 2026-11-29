@@ -18,7 +18,10 @@ This page is only the map and the 10-minute quick start.
 | `python/pull_runs.py` | Copies runs off the RP2040 logger and checks them (CRC-32 per file, CRC-8 per row). |
 | `python/rp2040_bench.py` | Automatic bench tests T1–T7 for the RP2040 logger. |
 | `python/axis_check.py` | Bench test 8: does a 90° hand rotation read as 90°? |
-| `python/dashboard.py` | The analysis dashboard (browser). Graphs, turn detection, comparison. |
+| `python/dashboard.py` | The analysis dashboard (browser): entry point with the sidebar and the page list. |
+| `python/views/` | One file per dashboard page: Import, Analyze, Compare, Calibrate, Reference. |
+| `python/ui_common.py` | Shared dashboard pieces (status chips, number tiles, SYNTHETIC badge, Present mode, chart style). |
+| `python/.streamlit/config.toml` | Dashboard theme and settings (used when started from `python/`, as `start_dashboard.bat` does). |
 | `python/analyze_cli.py` | Same analysis without a browser (text + optional HTML report). |
 | `python/ski_crc.py` | Row checksum (CRC-8) used by firmware 1.1+. |
 | `python/ski_core.py`, `ski_plots.py` | The analysis library and plots used by both. |
@@ -30,9 +33,12 @@ This page is only the map and the 10-minute quick start.
 | `data/config/mounting.json` | Your saved sensor-mounting calibration. |
 | `data/annotations/` | Turn start/end times you mark by hand. |
 | `data/summary/` | `session_summary.csv` and `turns_all.csv` (one row per session / per turn). |
+| `docs/DASHBOARD_REDESIGN.md` | The agreed spec for the dashboard redesign. |
+| `docs/images/dashboard/` | Screenshots of every dashboard page (demo data, SYNTHETIC) at 1440 px and 390 px. |
 | `demo_data/` | Synthetic example recordings + the "truth" they were made from. |
 | `demo_data/foot_position/` | The synthetic foot-position sample experiment (see its README). |
 | `tests/test_system.py` | Self-test of the whole software chain (no hardware needed). |
+| `tests/fake_rp2040.py` | A simulated RP2040 logger used to test the Import page without hardware. |
 | `tests/fw_sim/` | Runs the real sketch logic on a PC against a software model of the IMU. |
 | `runner/` | Lets Claude start a fixed list of bench jobs on this PC (see `runner/README.txt`). |
 | `CLAUDE.md` | Short project brief that Claude Code reads at the start of every session. |
@@ -56,18 +62,32 @@ This page is only the map and the 10-minute quick start.
    > stop           (it asks for rope length, speed, notes)
    > quit
    ```
-6. **Look at it:**
-   ```
-   streamlit run python/dashboard.py
-   ```
-   No data yet? Tick **"Look at the SYNTHETIC demo data"** in the sidebar.
+6. **Look at it:** double-click `start_dashboard.bat` (or `streamlit run python/dashboard.py`). A browser tab opens.
+
+## The dashboard
+
+Five pages, in this order: **Import, Analyze, Compare, Calibrate, Reference**. Analyze is the start page.
+
+* **Import:** copies the runs from the RP2040 logger onto the PC and checks them (it never deletes anything on the logger). Tested only against a simulated logger **[SIMULATED]**.
+* **Analyze:** one recording. Number tiles, then tabs *Overview*, *Turns*, *Data quality*, *Session notes*. The **Quality** chip jumps to the Data quality tab; **Settings** holds the filter and turn-detection options (with **Reset to defaults**); **Save to summary** stores the result.
+* **Compare:** two sessions side by side, with the list of differences between them.
+* **Calibrate:** the sensor-mounting calibration.
+* **Reference:** what every number means.
+
+The sidebar has a **data-source switch**: **My data** or **Demo · SYNTHETIC** (made-up files for trying the tool; labelled SYNTHETIC wherever they appear). The **Present** toggle hides the settings and download buttons and adds a plain-English caption to every chart, for showing the work to others.
+
+**On your phone** (at the lake): start the dashboard on the laptop, put the phone on the same Wi-Fi (or the phone's hotspot), and open the "Network URL" shown in the black window. Steps are in `docs/GUIDE.md` E8.
+
+![Analyze page (demo data, SYNTHETIC)](docs/images/dashboard/analyze_1440.png)
+
+Status: the new dashboard is tested with demo data, automated checks and screenshots (simulated). It has not been used on the water.
 
 ## Check that the software works (no hardware needed)
 
 ```
 python tests/test_system.py
 ```
-Expected last line: `23 passed, 0 failed, 0 skipped` (the firmware tests are skipped if `g++` is not installed).
+Expected last line: `32 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
 
 ## What has and has not been verified
 
@@ -80,6 +100,6 @@ Expected last line: `23 passed, 0 failed, 0 skipped` (the firmware tests are ski
 * **Compiled:** Uno sketch 28,676 B flash (87.5 %), 1,238 B RAM (60.4 %); RP2040 sketch 106,060 B flash, 206,324 B RAM
   (78 %) with arduino-pico 6.3.2 and SparkFun ICM-20948 library 1.3.2.
 * **In simulation only:** the Uno sketch's fault handling (its real code run on a PC against a software model of the
-  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 23 checks).
+  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 32 checks).
 * **Not verified yet:** axis signs and scale (bench test 8), clock accuracy, drift, behaviour in the waterproof case,
   anything on the water. The foot-pressure sensors are not built; `demo_data/foot_position` is invented data.

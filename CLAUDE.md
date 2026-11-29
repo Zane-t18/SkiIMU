@@ -20,8 +20,9 @@ Zane is a beginner at coding. Explain changes at the level of ideas (what and wh
 | `arduino/SkiIMU_Logger/` | Uno bench firmware (`.ino`). **Sketch folder name must match the `.ino` name** (Arduino IDE rule). |
 | `arduino/SkiIMU_RP2040/` | On-water firmware + `rowfmt.h` (row formatting shared with the PC test). |
 | `python/` | Analysis library (`ski_core.py`), plots (`ski_plots.py`), dashboard (`dashboard.py`, Streamlit), CLI, logger, RP2040 tools, demo-data generators. |
+| `python/views/`, `python/ui_common.py`, `python/.streamlit/config.toml` | One file per dashboard page; shared UI pieces; theme. `config.toml` is read only when Streamlit is started from `python/` (`start_dashboard.bat` does this). |
 | `python/DEFINITIONS.md` | Definition of every metric. **Must stay in `python/`**: the dashboard loads it from there. |
-| `tests/` | `test_system.py` (23 checks), `fw_sim/` (Uno firmware run on a PC against a mock IMU), `rowfmt_test.cpp`. |
+| `tests/` | `test_system.py` (32 checks), `fake_rp2040.py` (simulated logger), `fw_sim/` (Uno firmware run on a PC against a mock IMU), `rowfmt_test.cpp`. |
 | `data/raw/` | Real bench recordings (`*.csv` + `*.meta.json`). Never edit or delete; they are the evidence for the notebook. |
 | `data/config`, `data/annotations`, `data/summary` | Mounting calibration, hand-marked turns, saved summaries. |
 | `demo_data/` | **SYNTHETIC** recordings with stored "truth" files (incl. `foot_position/`). |
@@ -29,10 +30,15 @@ Zane is a beginner at coding. Explain changes at the level of ideas (what and wh
 | `runner/` | `ski_runner.py`: lets a Claude session start a fixed list of bench jobs on the PC (see `runner/README.txt`). |
 
 ## Commands (run from the project root)
-- Self-test (must stay 23 passed): `python tests/test_system.py` (firmware checks are skipped on Windows without g++; GitHub Actions runs all 23).
-- Dashboard: `streamlit run python/dashboard.py` or double-click `start_dashboard.bat`.
+- Self-test (must stay all passed): `python tests/test_system.py` (32 checks; on Windows without g++ the 7 firmware/logger checks skip; GitHub Actions runs all).
+- Dashboard: double-click `start_dashboard.bat` (starts from `python/`, so the theme loads), or `cd python` then `streamlit run dashboard.py`. `streamlit run python/dashboard.py` from the root also works but without the theme file.
 - Install packages: `pip install -r requirements.txt`.
 - Firmware is compiled and uploaded with the **Arduino IDE** (not VS Code). Libraries: SparkFun ICM-20948 1.3.2; RP2040 uses the arduino-pico core 6.3.2 (not Mbed).
+
+## Dashboard structure
+- Entry point `python/dashboard.py` (sidebar + `st.navigation`); one file per page in `python/views/` (Import, Analyze, Compare, Calibrate, Reference); shared pieces in `ui_common.py`; chart builders in `ski_plots.py`.
+- Import logic is reused from `pull_runs.py` functions. **The Import page must never delete runs from the logger** (only `pull_runs.py --delete` does).
+- Import and the new UI are labelled **[SIMULATED]** until bench-tested with the real RP2040. Spec: `docs/DASHBOARD_REDESIGN.md`; screenshots: `docs/images/dashboard/`.
 
 ## Rules for changes
 1. **Nothing is called working until it has run.** Label claims compiled / simulated / bench / on-water. Synthetic data must always say SYNTHETIC and never be presented as measured.
