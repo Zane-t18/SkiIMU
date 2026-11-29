@@ -176,7 +176,14 @@ def inject_css():
     css = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
-html, body, [class*="st-"], .stApp { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+html, body, .stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+.stApp button, .stApp input, .stApp textarea, .stApp [data-baseweb="tab"], .stApp [data-testid="stMarkdownContainer"],
+.stApp [data-testid="stCaptionContainer"] { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+[data-testid="stIconMaterial"], [class*="material-symbols"], [data-testid="stIcon"] span {
+  font-family: "Material Symbols Rounded", "Material Symbols Outlined" !important; }
+[data-baseweb="tab-list"] { overflow-x: auto !important; max-width: 100%; scrollbar-width: thin; }
+[data-baseweb="tab-list"] button { flex: none; }
+[data-testid="stTabs"], [data-testid="stTabs"] > div { max-width: 100%; min-width: 0; }
 .stApp { background: @bg@; color: @text@; }
 .stApp p, .stApp li, .stApp label { font-size: @base@; }
 [data-testid="stSidebar"] { background: @surface@; border-right: 1px solid @border@; }
@@ -211,6 +218,11 @@ h1, h2, h3, h4 { color: @text@; letter-spacing: -0.01em; }
 .ski-qrow:last-child { border-bottom: none; }
 .ski-qrow .ski-dot { margin-top: 6px; }
 @media (max-width: 640px) {
+  [data-testid="stSegmentedControl"] button, [data-testid="stSegmentedControl"] label { min-height: 44px; }
+  [data-testid="stSidebarNav"] a, [data-testid="stSidebarNavLink"] { min-height: 44px; display: flex; align-items: center; }
+  [data-testid="stToggle"] label, [data-testid="stCheckbox"] label { min-height: 44px; align-items: center; }
+  [data-testid="stExpander"] summary, [data-testid="stPopover"] button { min-height: 44px; }
+  [data-baseweb="tab"] { min-height: 44px; }
   .block-container { padding: 1rem .8rem 3rem .8rem; }
   .ski-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 8px; }
   .ski-value { font-size: @val_small@; }

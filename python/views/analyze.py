@@ -400,7 +400,7 @@ def page_analyze():
         st.markdown("#### Yaw rate (°/s)")
         show_fig(_rate_fig(tl, "yaw_rate_dps", "yaw_rate_raw_dps", "Yaw rate (°/s)", events, show_raw))
         present_caption("Each shaded band is one turn around a buoy; the higher the peak, the faster the ski rotated.")
-        st.caption("Grey/coloured bands = detected events (L = left/positive yaw, R = right/negative). Band edges are "
+        st.caption("Shaded bands = detected turns (blue L = left / positive yaw, orange R = right / negative). Band edges are "
                    "where the rate crosses the boundary threshold: a software definition, not a biomechanical one. "
                    "Use zoom/pan; hover shows exact values.")
         st.markdown("#### Total acceleration (g)")
@@ -424,7 +424,7 @@ def page_analyze():
             present_caption("Push along the ski (forward), sideways (left) and up, in units of gravity.")
         elif more == "Orientation estimate":
             calibrated = use_R is not None
-            st.markdown("##### Roll and pitch estimate (°)")
+            st.markdown("##### Roll and pitch estimate (°)" + ("" if calibrated else " — uncalibrated"))
             show_fig(sp.fig_orientation(tl, events, calibrated))
             present_caption("Where the ski is tilted, estimated from the sensors; treat it as a guide, not a measurement.")
             st.markdown("##### Yaw, relative (°) — drifts")

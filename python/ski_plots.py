@@ -35,8 +35,8 @@ def _style(fig, dark, height, title=None):
         margin=dict(l=60, r=20, t=50 if title else 20, b=45), hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font=dict(size=12)),
     )
-    fig.update_xaxes(gridcolor=p["grid"], zeroline=False, linecolor=p["grid"])
-    fig.update_yaxes(gridcolor=p["grid"], zeroline=True, zerolinecolor=p["grid"], linecolor=p["grid"])
+    fig.update_xaxes(gridcolor=p["grid"], zeroline=False, linecolor=p["grid"], automargin=True)
+    fig.update_yaxes(gridcolor=p["grid"], zeroline=True, zerolinecolor=p["grid"], linecolor=p["grid"], automargin=True)
     return fig
 
 
@@ -128,8 +128,10 @@ def fig_event_zoom(tl, e, context_s=1.0, dark=False):
                                      name=f"peak {ax}: {inside.loc[i, f'{ax}_rate_dps']:.0f} deg/s",
                                      legendgroup=ax), row=1, col=1)
     fig.update_xaxes(title_text="time since START [s]", row=3, col=1)
-    _style(fig, dark, 720)
-    fig.update_annotations(font_size=12)
+    _style(fig, dark, 760)
+    fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.08, xanchor="left", x=0, font=dict(size=11)),
+                      margin_t=40, margin_b=110)
+    fig.update_annotations(font_size=11)
     return fig
 
 
@@ -150,7 +152,11 @@ def fig_profiles(phase, profiles, ids, dark=False, channel="yaw"):
     fig.add_trace(go.Scatter(x=phase, y=mean, name="mean", line=dict(color=col, width=3)))
     fig.update_xaxes(title_text="% of detected event duration (0 = start, 100 = end)")
     fig.update_yaxes(title_text="rate [deg/s], direction-normalised (peak points up)")
-    return _style(fig, dark, 380)
+    _style(fig, dark, 420)
+    fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.28, xanchor="left", x=0, font=dict(size=11)),
+                      margin_b=120)
+    fig.update_yaxes(title_text="rate [deg/s], peak up", title_standoff=6)
+    return fig
 
 
 def fig_raw_inspector(df, dark=False):
@@ -189,8 +195,11 @@ def fig_filter_sensitivity(sens, dark=False, channel="yaw"):
         fig.add_trace(go.Scatter(x=g["cutoff_hz"], y=g["peak_rate_dps"].abs(), name=f"turn {eid}",
                                  mode="lines+markers", line=dict(width=2)))
     fig.update_xaxes(title_text="low-pass cutoff [Hz]")
-    fig.update_yaxes(title_text="|peak rate| inside the event [deg/s]")
-    return _style(fig, dark, 340)
+    fig.update_yaxes(title_text="|peak rate| [deg/s]", title_standoff=6)
+    _style(fig, dark, 380)
+    fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.28, xanchor="left", x=0, font=dict(size=11)),
+                      margin_b=110)
+    return fig
 
 
 def fig_mount_poses(df, segments, dark=False):
@@ -261,7 +270,7 @@ def apply_template(fig, height=280, y_title=None, x_title="time since START (s)"
     fig.update_layout(
         height=height, paper_bgcolor=T["surface"], plot_bgcolor=T["surface"],
         font=dict(family=FONT_FAMILY, color=T["text"], size=13), title=None,
-        margin=dict(l=64, r=16, t=_TOP_MARGIN + (28 if n_traces > 1 else 0), b=48),
+        margin=dict(l=64, r=16, t=_TOP_MARGIN + (28 if n_traces > 1 else 0), b=60),
         hovermode="x unified", showlegend=n_traces > 1,
         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font=dict(size=12)),
     )
@@ -270,8 +279,8 @@ def apply_template(fig, height=280, y_title=None, x_title="time since START (s)"
         fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0,
                                       font=dict(size=12), yref="paper"))
     fig.update_xaxes(title_text=x_title, gridcolor=T["grid"], zeroline=False, linecolor=T["zero"],
-                     showline=True, ticks="outside", tickcolor=T["zero"])
-    fig.update_yaxes(title_text=y_title, gridcolor=T["grid"], zeroline=True, zerolinecolor=T["zero"],
+                     showline=True, ticks="outside", tickcolor=T["zero"], automargin=True, title_standoff=8)
+    fig.update_yaxes(title_text=y_title, automargin=True, title_standoff=8, gridcolor=T["grid"], zeroline=True, zerolinecolor=T["zero"],
                      zerolinewidth=1, linecolor=T["zero"], showline=False)
     return fig
 
@@ -337,7 +346,7 @@ def fig_orientation(tl, events, calibrated: bool, height=300):
     fig.add_trace(_sc(d["t_s"], d["roll_deg"], "roll estimate", TOKENS["signal"]))
     fig.add_trace(_sc(d["t_s"], d["pitch_deg"], "pitch estimate", TOKENS["muted"], dash="dash"))
     apply_template(fig, height=height,
-                   y_title="roll / pitch estimate (deg)" + ("" if calibrated else " - uncalibrated"))
+                   y_title="Angle (°)")
     return add_turn_bands(fig, events)
 
 

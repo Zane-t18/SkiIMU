@@ -133,7 +133,7 @@ def page_compare():
             (f"A mean{ul}", fmt(a.mean()), f"SD {fmt(a.std(ddof=1))} · n={len(a)}", "Average of the reference session."),
             (f"B mean{ul}", fmt(b.mean()), f"SD {fmt(b.std(ddof=1))} · n={len(b)}", "Average of the second session."),
             (f"B − A{ul}", default_signed(diff, fmt),
-             f"95% CI [{default_signed(lo, fmt)}, {default_signed(hi, fmt)}]",
+             f"95% CI [{default_signed(lo, fmt)}, {default_signed(hi, fmt)}]",
              "How much B differs from A, with the range the true difference probably lies in."),
             ("Effect size (Hedges g)", f"{g_eff:+.2f}", None, "Difference in units of turn-to-turn spread."),
         ])
