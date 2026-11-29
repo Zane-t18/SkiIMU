@@ -87,7 +87,7 @@ Status: the new dashboard is tested with demo data, automated checks and screens
 ```
 python tests/test_system.py
 ```
-Expected last line: `32 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
+Expected last line: `33 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
 
 ## What has and has not been verified
 
@@ -100,6 +100,6 @@ Expected last line: `32 passed, 0 failed, 0 skipped` (on Windows without `g++` t
 * **Compiled:** Uno sketch 28,676 B flash (87.5 %), 1,238 B RAM (60.4 %); RP2040 sketch 106,060 B flash, 206,324 B RAM
   (78 %) with arduino-pico 6.3.2 and SparkFun ICM-20948 library 1.3.2.
 * **In simulation only:** the Uno sketch's fault handling (its real code run on a PC against a software model of the
-  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 32 checks).
+  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 33 checks).
 * **Not verified yet:** axis signs and scale (bench test 8), clock accuracy, drift, behaviour in the waterproof case,
   anything on the water. The foot-pressure sensors are not built; `demo_data/foot_position` is invented data.
