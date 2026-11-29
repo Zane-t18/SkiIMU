@@ -42,7 +42,7 @@ Zane is a beginner at coding. Explain changes at the level of ideas (what and wh
 5. Keep docs in step: if behaviour changes, update `README.md` / `docs/GUIDE.md` / `python/DEFINITIONS.md` where they describe it.
 
 ## Git and GitHub
-- Repository: `SkiIMU` on GitHub (private for now; see notebook N8 for the going-public checklist and licence decision). Default branch `main`.
+- Repository: https://github.com/Zane-t18/SkiIMU (private for now; see notebook N8 for the going-public checklist and licence decision). Default branch `main`.
 - **Commit after every major change** (new feature, bug fix, firmware version, new recordings, doc rewrite), with a message that says what and why, e.g. `Fix false header warning for CRC files`. Small related edits go in one commit.
 - Run the self-test first; push after committing (`git push`, or **Push origin** in GitHub Desktop).
 - Firmware releases: tag them `fw-1.1-uno`, `fw-2.0-rp2040`, … with compiled sizes in the tag message.
