@@ -28,8 +28,8 @@ st.sidebar.segmented_control(
     "Data source", ["mine", "demo"], key="source", selection_mode="single",
     format_func=lambda v: "My data" if v == "mine" else "Demo · SYNTHETIC", width="stretch",
 )
-if st.session_state.get("source") is None:      # a segmented control can be un-clicked
-    st.session_state["source"] = "mine"
+# A segmented control can be un-clicked (value None); is_demo() treats anything but "demo" as My data.
+# We must not assign to the widget's key after drawing it.
 st.sidebar.toggle("Present", key="present",
                   help="Reviewer view: larger type, a plain-English caption under each chart and tile, "
                        "settings and downloads hidden.")

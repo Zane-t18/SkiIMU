@@ -142,28 +142,44 @@ if is_demo():
     st.info("Demo · SYNTHETIC is selected. Importing writes real files into **My data**, so it is switched "
             "off here: choose **My data** in the sidebar to import.")
 
-port = None
-try:
-    port = pr.find_port()
-    st.caption(f"Logger found on **{port}** (auto-detected).")
-except pr.PortError as e:
-    ports = pr.list_ports()
-    if ports:
-        st.warning("Could not tell which port is the logger. Pick it from the list "
-                   "(on Windows it is usually a COM port). " + str(e).split("\n")[0])
-        labels = {f"{d} — {desc}": d for d, desc, _ in ports}
-        port = labels[st.selectbox("Serial port", list(labels))]
+# No port scan on page load: detection and its error messages only happen after Connect is pressed.
+port_msg = ss.get("imp_port_msg")          # (kind, text) from the last failed detection
+pick_port = None
+if not scan and not port_msg and not is_demo():
+    st.caption("Plug in the logger with a data USB cable, then press Connect and read runs.")
+if port_msg:
+    if port_msg[0] == "pick":
+        st.warning(port_msg[1])
+        labels = {f"{d} — {desc}": d for d, desc, _ in ss.get("imp_ports", [])}
+        if labels:
+            pick_port = labels[st.selectbox("Serial port", list(labels))]
     else:
-        st.error("No logger found: no serial ports at all. Plug the logger in with a data USB cable, "
-                 "close the Arduino IDE Serial Monitor, then reload this page.")
+        st.error(port_msg[1])
 
 if st.button("Connect and read runs" if not scan else "Connect again", type="secondary" if scan else "primary",
-             disabled=(port is None or is_demo())):
+             disabled=is_demo()):
     ss.pop("imp_saved", None)
+    port = pick_port
+    if port is None:
+        try:
+            port = pr.find_port()
+            ss.pop("imp_port_msg", None)
+        except pr.PortError as e:
+            ports = pr.list_ports()
+            if ports:
+                ss["imp_ports"] = ports
+                ss["imp_port_msg"] = ("pick", "Could not tell which port is the logger. Pick it from the list "
+                                      "(on Windows it is usually a COM port), then press Connect again. "
+                                      + str(e).split("\n")[0])
+            else:
+                ss["imp_port_msg"] = ("none", "No logger found: no serial ports at all. Plug the logger in with a "
+                                      "data USB cable, close the Arduino IDE Serial Monitor, then press Connect again.")
+            st.rerun()
     ss["imp_gen"] = ss.get("imp_gen", 0) + 1
     try:
         with st.spinner(f"Opening {port} ..."):
             ss["imp_scan"] = _scan(port, out)
+        ss.pop("imp_port_msg", None)
     except Exception as e:  # noqa: BLE001
         ss.pop("imp_scan", None)
         st.error(_explain(e))
@@ -240,7 +256,7 @@ else:
     present_caption("Nothing read yet: press Connect.")
 
 # ------------------------------------------------------------------ results
-if saved:
+if saved and not is_demo():       # the result card describes real files in My data; hide it in demo mode
     st.subheader("Result")
     present_caption("Each saved run passed three checks: the file arrived intact, every row's checksum is right, "
                     "and the row count matches the logger's own count.")
@@ -271,10 +287,15 @@ if saved:
     ok_names = [c["saved"] for c in saved if c["ok"]]
     if ok_names:
         newest = sorted(ok_names)[-1]
-        if st.button(f"Analyze the newest run ({newest})", type="primary"):
-            if ss.get("source") != "mine":
-                ss["source"] = "mine"
-            ss["selected_recording"] = newest
+        def _go_newest(name=newest):
+            # callbacks run before any widget is drawn, so the sidebar switch may be set here
+            st.session_state["source"] = "mine"
+            st.session_state["selected_recording"] = name
+            st.session_state.pop("uploaded_csv", None)
+            st.session_state["_imp_go"] = True
+
+        st.button(f"Analyze the newest run ({newest})", type="primary", on_click=_go_newest)
+        if ss.pop("_imp_go", False):
             st.switch_page("views/analyze.py")
 
 # ------------------------------------------------------------------ other ways

@@ -173,6 +173,7 @@ def _rate_fig(tl, col, raw_col, title, events, show_raw):
 
 # ------------------------------------------------------------------ page
 def page_analyze():
+    synthetic_badge()          # first thing, so early error returns in demo mode still show it
     R, minfo = sc.load_mounting(MOUNT_PATH)
     axis_options = ["Sensor axes = ski axes (no rotation)"]
     if R is not None:
@@ -206,7 +207,6 @@ def page_analyze():
         return
     if rec is None:
         _sidebar_recordings(files, up, None)
-        synthetic_badge()
         st.info(f"No .csv recordings found in {ROOT}/raw. Record one with serial_logger.py, "
                 "or switch the sidebar to the SYNTHETIC demo data.")
         return
@@ -253,6 +253,13 @@ def page_analyze():
         events = sc.detect_turns(tl, params)
     metrics = sc.events_with_metrics(tl, events)
     n_turns = len(metrics)
+
+    # a stale filter-sensitivity result must not outlive the recording, settings or events it was made for
+    sig = (label, sid, tuple((k, str(v)) for k, v in sorted(s.items())), manual,
+           tuple(np.round(events["t_start_s"].to_numpy(float), 3)) if len(events) else ())
+    if ss.get("sens_sig") != sig:
+        ss.pop("sens", None)
+        ss["sens_sig"] = sig
 
     # remember the turn count for the sidebar list
     ck = f"{choice}|{choice.stat().st_mtime}" if choice is not None else None
@@ -327,11 +334,12 @@ def page_analyze():
 
     # ---- header
     st.subheader(f"{label} · session {sid}")
-    chips = st.columns(3 if (is_demo() or any("DEMO_DATA" in m for m in rec.messages)) else 2)
+    demo_file = any("DEMO_DATA" in m for m in rec.messages)
+    chips = st.columns(3 if (demo_file and not is_demo()) else 2)
     ci = 0
-    if len(chips) == 3:
+    if len(chips) == 3:                 # demo-marked file under My data: badge (demo mode already showed it on top)
         with chips[0]:
-            synthetic_badge()
+            synthetic_badge(force=True)
         ci = 1
     with chips[ci]:
         status_chip(quality.level, f"Quality: {quality.level} · {extra} note{'' if extra == 1 else 's'}"
@@ -408,8 +416,9 @@ def page_analyze():
         present_caption("How hard the ski is being pushed overall; spikes are rough water or hard edge changes.")
         st.markdown("#### More signals")
         opts = MORE if s["an_orient"] else MORE[:3]
-        more = st.segmented_control("More signals", opts, default=opts[0], key="an_more",
-                                    label_visibility="collapsed")
+        if ss.get("an_more") not in opts:      # e.g. Orientation was selected and then switched off
+            ss["an_more"] = opts[0]
+        more = st.segmented_control("More signals", opts, key="an_more", label_visibility="collapsed")
         if more == "Roll rate":
             st.markdown("##### Roll rate (°/s)")
             show_fig(_rate_fig(tl, "roll_rate_dps", "roll_rate_raw_dps", "Roll rate (°/s)", events, show_raw))
@@ -547,9 +556,16 @@ def page_analyze():
                     ss.pop(ann_key, None)
                     st.rerun()
                 edited = st.data_editor(ann, num_rows="dynamic", key=ann_key)
-                if st.button("Save annotations"):
-                    sc.save_annotations(ROOT, path_for_meta, edited)
-                    ss.pop("ann_override", None)
+
+                def _save_ann(df_to_save, key=ann_key):
+                    # callback: runs before the editor is drawn, so its saved edit state can be cleared
+                    sc.save_annotations(ROOT, path_for_meta, df_to_save)
+                    st.session_state.pop("ann_override", None)
+                    st.session_state.pop(key, None)
+                    st.session_state["_ann_saved"] = True
+
+                st.button("Save annotations", on_click=_save_ann, args=(edited,))
+                if ss.pop("_ann_saved", False):
                     st.success("Saved.")
             else:
                 show_df(ann)

@@ -708,6 +708,45 @@ def G1_dashboard_pages():
     at.run()
     no_exc(at, "manual mode with marks")
     assert tile_values(at)[0] == "2", tile_values(at)
+    # More signals: Orientation selected, then switched off -> falls back to the first option, no exception
+    at.session_state["an_mode"] = "Automatic (thresholds)"
+    at.session_state["an_more"] = "Orientation estimate"
+    at.run()
+    no_exc(at, "orientation selected")
+    at.session_state["an_orient"] = False
+    at.run()
+    no_exc(at, "orientation toggled off while selected")
+    assert at.session_state["an_more"] == "Roll rate", at.session_state["an_more"]
+    # source / present persist across page switches, and un-clicking the source control does not raise
+    at = new_app(source="demo", present=True)
+    for pg in PAGES + ["views/analyze.py"]:
+        goto(at, pg)
+        no_exc(at, f"persist {pg}")
+        assert at.session_state["source"] == "demo" and at.session_state["present"] is True, pg
+    grp = [g for g in at.sidebar.get("button_group")]
+    assert grp, "source control not found"
+    grp[0].set_value(None).run()
+    no_exc(at, "source control un-clicked")
+    goto(at, "views/compare.py")
+    no_exc(at, "after un-click")
+    # manual turns: add 2, save, rerun -> still exactly 2 (saved rows must not be appended again)
+    tmp = Path(tempfile.mkdtemp())
+    (tmp / "raw").mkdir()
+    shutil.copy(DEMO / "DEMO_run_A.csv", tmp / "raw" / "DEMO_run_A.csv")
+    at = new_app(source="mine", data_folder=str(tmp), an_mode="Manual (my annotations)")
+    goto(at, "views/analyze.py")
+    no_exc(at, "manual save setup")
+    at.session_state["ann_DEMO_run_A.csv"] = {"edited_rows": {}, "deleted_rows": [], "added_rows": [
+        {"start_s": 6.5, "end_s": 7.6}, {"start_s": 12.9, "end_s": 14.0}]}
+    at.run()
+    assert tile_values(at)[0] == "2", tile_values(at)
+    [b for b in at.button if b.label == "Save annotations"][0].click().run()
+    no_exc(at, "save annotations")
+    assert tile_values(at)[0] == "2", tile_values(at)
+    at.run()
+    assert tile_values(at)[0] == "2", tile_values(at)
+    # a demo-marked file under My data still shows the SYNTHETIC badge
+    assert "SYNTHETIC" in md_text(at)
     # a broken uploaded CSV is reported, not a crash
     at = new_app(source="demo", uploaded_csv=("bad.csv", "hello,world\nnot,data\n"))
     goto(at, "views/analyze.py")
@@ -778,6 +817,25 @@ def G3_demo_turns_match_summary():
             assert np.allclose(new[c].to_numpy(float), ref[c].to_numpy(float), rtol=0, atol=1e-9, equal_nan=True), c
         else:
             assert new[c].fillna("").astype(str).equals(ref[c].fillna("").astype(str)), c
+
+
+@test
+def G3b_dashboard_defaults_match_core():
+    import ast
+    import dataclasses
+    src = (ROOT / "python" / "views" / "analyze.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    dflt = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", "") == "DEFAULTS" for t in n.targets))
+    cfg = {f.name: f.default for f in dataclasses.fields(sc.ProcessingConfig)}
+    prm = {f.name: f.default for f in dataclasses.fields(sc.DetectionParams)}
+    want = {"an_cutoff": cfg["lowpass_hz"], "an_bias": cfg["bias_source"], "an_channel": prm["channel"],
+            "an_start": prm["start_dps"], "an_end": prm["end_dps"], "an_minpeak": prm["min_peak_dps"],
+            "an_mindur": prm["min_duration_s"], "an_merge": prm["merge_gap_s"], "an_minnet": prm["min_net_deg"]}
+    for k, v in want.items():
+        assert dflt[k] == v, (k, dflt[k], v)
+    ui_only = {"an_mode", "an_orient", "an_raw", "an_axis"}
+    assert set(dflt) == set(want) | ui_only, set(dflt) ^ (set(want) | ui_only)
 
 
 @test
@@ -907,6 +965,38 @@ def H2_import_saves_like_cli():
             ma, mb = (json.loads((d / n).read_text()) for d in (a, b / "raw"))
             ma["logger"].pop("pulled_at"), mb["logger"].pop("pulled_at")
             assert ma == mb, n
+    # fixed expectations (not just CLI == page): bytes equal the board's files; meta has exactly these keys
+    import fake_rp2040
+    board = fake_rp2040.default_files()
+    expect = {"s1001.csv": (200, "user_stop"), "s1002.csv": (300, "button")}
+    for d in (a, b / "raw"):
+        for name, (rows, reason) in expect.items():
+            dest = "RP2040_" + name
+            assert (d / dest).read_bytes() == board[name], (d, name)
+            meta = json.loads((d / dest.replace(".csv", ".meta.json")).read_text())
+            assert isinstance(meta["logger"].pop("pulled_at"), str)
+            assert meta == {"logger": {"source": "rp2040_flash", "board_file": name, "rows": rows, "complete": True,
+                                       "stop_reason": reason, "checks": "crc32 file, crc8 rows, row count"}}, meta
+
+
+@test
+def H5_import_no_port_scan_on_load():
+    import pull_runs as pr
+    old = pr.find_port, pr.list_ports
+    def nope(port=None):
+        raise pr.PortError("Could not find the RP2040 logger.")
+    pr.find_port, pr.list_ports = nope, (lambda: [])
+    try:
+        at = new_app(source="mine", data_folder=tempfile.mkdtemp())
+        goto(at, "views/import_runs.py")
+        no_exc(at, "import page, no board")
+        assert not at.error, [e.value for e in at.error]
+        assert "Plug in the logger" in " ".join(c.value for c in at.caption)
+        [b for b in at.button if b.label.startswith("Connect")][0].click().run()
+        no_exc(at, "connect, no board")
+        assert any("No logger found" in e.value for e in at.error), [e.value for e in at.error]
+    finally:
+        pr.find_port, pr.list_ports = old
 
 
 @test

@@ -115,9 +115,9 @@ def _esc(s) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def synthetic_badge():
-    """Visible 'SYNTHETIC' badge, only in demo mode. Every page calls this at the top."""
-    if is_demo():
+def synthetic_badge(force: bool = False):
+    """Visible 'SYNTHETIC' badge in demo mode, or whenever force is True (e.g. a loaded demo file)."""
+    if force or is_demo():
         st.markdown('<div class="ski-synth">SYNTHETIC — demo data, not measured</div>', unsafe_allow_html=True)
 
 

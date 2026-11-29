@@ -81,8 +81,15 @@ def open_board(port: str):
         ser.dtr = True            # tells the board a computer is listening
     except Exception:
         pass
-    time.sleep(0.5)
-    _drain(ser, 1.0)
+    try:
+        time.sleep(0.5)
+        _drain(ser, 1.0)
+    except BaseException:
+        try:
+            ser.close()
+        except Exception:
+            pass
+        raise
     return ser
 
 
