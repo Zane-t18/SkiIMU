@@ -1,0 +1,11 @@
+{
+  "logger": {
+    "source": "rp2040_flash",
+    "board_file": "s1010.csv",
+    "pulled_at": "2026-11-29T16:55:17",
+    "rows": 1401,
+    "complete": true,
+    "stop_reason": "button_stop",
+    "checks": "crc32 file, crc8 rows, row count"
+  }
+}
