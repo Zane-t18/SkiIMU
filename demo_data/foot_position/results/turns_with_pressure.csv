@@ -1,0 +1,19 @@
+file,setting,event_id,direction,front_share_pct,duration_s,peak_yaw_rate_dps
+DEMO_foot_back.csv,Back-foot bias (~35 % front),1,left,36.3601,1.14,149.3781
+DEMO_foot_back.csv,Back-foot bias (~35 % front),2,right,34.7853,1.06,165.942
+DEMO_foot_back.csv,Back-foot bias (~35 % front),3,left,34.2648,1.2,157.9992
+DEMO_foot_back.csv,Back-foot bias (~35 % front),4,right,29.0228,1.1,164.2692
+DEMO_foot_back.csv,Back-foot bias (~35 % front),5,left,42.6861,1.05,171.4994
+DEMO_foot_back.csv,Back-foot bias (~35 % front),6,right,37.2124,1.1,163.1299
+DEMO_foot_front.csv,Front-foot bias (~63 % front),1,left,65.0381,0.93,211.1417
+DEMO_foot_front.csv,Front-foot bias (~63 % front),2,right,64.5996,0.86,240.2243
+DEMO_foot_front.csv,Front-foot bias (~63 % front),3,left,65.9471,0.93,202.7686
+DEMO_foot_front.csv,Front-foot bias (~63 % front),4,right,61.9755,0.94,195.4438
+DEMO_foot_front.csv,Front-foot bias (~63 % front),5,left,60.318,0.86,219.7864
+DEMO_foot_front.csv,Front-foot bias (~63 % front),6,right,62.042,0.91,210.1882
+DEMO_foot_split.csv,Split pressure (~50 % front),1,left,45.0656,0.94,197.6017
+DEMO_foot_split.csv,Split pressure (~50 % front),2,right,55.1499,0.86,245.4769
+DEMO_foot_split.csv,Split pressure (~50 % front),3,left,48.7484,0.88,218.2457
+DEMO_foot_split.csv,Split pressure (~50 % front),4,right,57.6176,0.94,228.4785
+DEMO_foot_split.csv,Split pressure (~50 % front),5,left,46.8871,0.87,216.573
+DEMO_foot_split.csv,Split pressure (~50 % front),6,right,50.725,0.85,250.6626

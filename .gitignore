@@ -1,0 +1,31 @@
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.streamlit/secrets.toml
+
+# --- Runner (job requests, logs and heartbeat are machine-specific) ---
+runner/inbox/
+runner/jobs/
+runner/status.json
+*.old
+
+# --- Build output (tests rebuild it) ---
+tests/fw_sim/fw_harness
+tests/fw_sim/fw_harness.exe
+*.o
+build/
+
+# --- Editors / OS ---
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+
+# --- Large files: keep raw recordings under ~50 MB each; bigger ones stay local ---
+*.zip

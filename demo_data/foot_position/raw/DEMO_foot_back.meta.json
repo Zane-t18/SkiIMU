@@ -1,0 +1,11 @@
+{
+  "date": "2000-01-15",
+  "skier": "DEMO",
+  "conditions": "SYNTHETIC (calm, invented)",
+  "notes": "SYNTHETIC DEMO DATA - not real measurements.",
+  "rope_length_m": 18.25,
+  "boat_speed_kph": 52,
+  "technique_focus": "Back-foot bias (~35 % front)",
+  "equipment_setup": "SYNTHETIC - same ski and binding for all three",
+  "sensor_mount_notes": "SYNTHETIC - mount as in DEMO_foot_mount_cal"
+}

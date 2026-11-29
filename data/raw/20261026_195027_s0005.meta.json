@@ -1,0 +1,19 @@
+{
+  "date": "2026-10-25",
+  "logger": {
+    "file": "20261026_195027_s0005.csv",
+    "session_id": 5,
+    "logged_at": "2026-10-26T19:50:27",
+    "rows_received": 6001,
+    "arduino_reported_samples": 6001,
+    "row_count_matches_arduino": true,
+    "bad_lines_skipped": 0,
+    "crc_failures": 0,
+    "row_checksums": true,
+    "complete": true,
+    "close_reason": "stopped normally (reason=user_stop)",
+    "port": "COM3",
+    "baud": 250000,
+    "logger_version": "1.1"
+  }
+}

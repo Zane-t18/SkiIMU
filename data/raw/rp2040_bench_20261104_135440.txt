@@ -1,0 +1,10 @@
+SkiIMU RP2040 bench test 2026-11-04 13:54:40
+[PASS] T1 boot/STATUS: imu=OK, storage_total_kb=15360, |a|=1.034 g, battery 4.134 V 100.2 %
+[PASS] T2 CALIBRATE x3: 3/3 CAL_OK; mean bias -1.179, 0.969, 0.110 dps; spread 0.008, 0.011, 0.017 dps (Uno was about -1.12, 0.95, 0.07)
+[PASS] T3 60 s run: samples=5918 missed=0 error_rows=0 max_work_us=1607 (Uno v1.1: ~8,000 of 10,000)
+[PASS] T4 copy to PC: s1003.csv -> data/raw/RP2040_s1003.csv: 5918 rows, missed=0, error_rows=0, 59.2 s, stop reason=user_stop
+[INFO] T3 timing: dt median 10.000 ms, min 9.956, max 10.010
+[PASS] T5 live vs saved: live 5918 rows, saved 5918 rows, identical
+[PASS] T6 MARK: 2 MARK lines in the saved file (expected 2)
+[PASS] T7 auto-stop: reason=buffer_full samples=7000 missed=0 saved=s1004.csv
+[PASS] T7 copy to PC: s1004.csv -> data/raw/RP2040_s1004.csv: 7000 rows, missed=0, error_rows=0, 70.0 s, stop reason=buffer_full

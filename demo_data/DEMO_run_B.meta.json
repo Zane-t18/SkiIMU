@@ -1,0 +1,9 @@
+{
+  "date": "2000-01-08",
+  "skier": "DEMO",
+  "conditions": "SYNTHETIC",
+  "notes": "SYNTHETIC DEMO DATA - not real measurements.",
+  "rope_length_m": 15.0,
+  "boat_speed_kph": 55,
+  "technique_focus": "demo B (shorter rope)"
+}

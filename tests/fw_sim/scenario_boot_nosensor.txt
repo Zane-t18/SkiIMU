@@ -1,0 +1,6 @@
+% Boot with no IMU (run with SIM_BEGIN_FAIL=1): START must be refused, STATUS must say so
+RUN 0.2
+SEND status
+SEND start
+SEND calibrate
+RUN 0.1

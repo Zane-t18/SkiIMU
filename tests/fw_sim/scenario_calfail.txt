@@ -1,0 +1,10 @@
+% Calibration while the ski is moving must be rejected and must not create a calibration
+TRUTHOFFSET -12
+RUN 0.2
+SEND calibrate
+RUN 3.4
+SEND status
+SEND start
+RUN 1
+SEND stop
+RUN 0.1

@@ -1,0 +1,11 @@
+# Python packages for the SkiIMU analysis tools (Python 3.10 or newer).
+# Install once with:   pip install -r requirements.txt
+#
+# Versions below are minimums. The tools were tested here with:
+#   numpy 2.5, pandas 3.0, scipy 1.18, plotly 7.1, streamlit 1.66, pyserial 3.5
+streamlit>=1.40
+plotly>=5.20
+pandas>=2.0
+numpy>=1.24
+scipy>=1.10
+pyserial>=3.5

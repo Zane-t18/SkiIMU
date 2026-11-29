@@ -1,0 +1,61 @@
+{
+  "SYNTHETIC": "invented values used to generate the recording",
+  "setting": "Back-foot bias",
+  "front_share_mean": 0.35,
+  "turns": [
+    {
+      "turn": 1,
+      "direction": "left",
+      "centre_s": 6.8767,
+      "front_share": 0.3626,
+      "duration_nominal_s": 1.7673,
+      "net_yaw_deg": 119.282,
+      "peak_yaw_dps_true": 134.99
+    },
+    {
+      "turn": 2,
+      "direction": "right",
+      "centre_s": 9.6837,
+      "front_share": 0.3483,
+      "duration_nominal_s": 1.615,
+      "net_yaw_deg": -125.182,
+      "peak_yaw_dps_true": -155.03
+    },
+    {
+      "turn": 3,
+      "direction": "left",
+      "centre_s": 12.6516,
+      "front_share": 0.3422,
+      "duration_nominal_s": 1.7796,
+      "net_yaw_deg": 133.504,
+      "peak_yaw_dps_true": 150.03
+    },
+    {
+      "turn": 4,
+      "direction": "right",
+      "centre_s": 15.4597,
+      "front_share": 0.2907,
+      "duration_nominal_s": 1.7091,
+      "net_yaw_deg": -139.323,
+      "peak_yaw_dps_true": -163.04
+    },
+    {
+      "turn": 5,
+      "direction": "left",
+      "centre_s": 18.1521,
+      "front_share": 0.4264,
+      "duration_nominal_s": 1.5182,
+      "net_yaw_deg": 123.854,
+      "peak_yaw_dps_true": 163.16
+    },
+    {
+      "turn": 6,
+      "direction": "right",
+      "centre_s": 20.8501,
+      "front_share": 0.372,
+      "duration_nominal_s": 1.6272,
+      "net_yaw_deg": -125.081,
+      "peak_yaw_dps_true": -153.73
+    }
+  ]
+}

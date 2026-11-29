@@ -1,0 +1,22 @@
+% Full session: help/status/bad command/calibrate/start/duplicate start/status while recording/stop/duplicate stop
+RUN 0.5
+SEND help
+RUN 0.1
+SEND status
+RUN 0.1
+SEND bogus
+RUN 0.05
+SEND calibrate
+RUN 3.4
+SEND start
+RUN 0.05
+SEND start
+RUN 0.1
+SEND status
+RUN 36
+SEND stop
+RUN 0.2
+SEND stop
+RUN 0.1
+SEND status
+RUN 0.1
