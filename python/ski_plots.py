@@ -150,7 +150,7 @@ def fig_profiles(phase, profiles, ids, dark=False, channel="yaw"):
         fig.add_trace(go.Scatter(x=phase, y=row, name=f"turn {i}", line=dict(color=p["muted"], width=1),
                                  opacity=0.6))
     fig.add_trace(go.Scatter(x=phase, y=mean, name="mean", line=dict(color=col, width=3)))
-    fig.update_xaxes(title_text="% of detected event duration (0 = start, 100 = end)")
+    fig.update_xaxes(title_text="% of turn duration")
     fig.update_yaxes(title_text="rate [deg/s], direction-normalised (peak points up)")
     _style(fig, dark, 420)
     fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.28, xanchor="left", x=0, font=dict(size=11)),
@@ -294,7 +294,9 @@ def add_turn_bands(fig, events):
     h = max(float(fig.layout.height or 280), 1.0)
     y_label = 1.0 + 4.0 / h            # a few px above the axis line
     # With a multi-trace legend the legend occupies the strip right above the plot; labels go higher.
-    if len(fig.data) > 1:
+    below = bool(getattr(fig.layout.meta, "get", lambda k, d=None: d)("legend_below", False)) \
+        if isinstance(fig.layout.meta, dict) else False
+    if len(fig.data) > 1 and not below:
         y_label = 1.0 + 30.0 / h
     for _, e in events.iterrows():
         left = str(e.get("direction", "")) == "left"
@@ -324,6 +326,17 @@ def fig_signal(tl, column, y_title, events, color=None, height=280):
     return add_turn_bands(fig, events)
 
 
+def _legend_below(fig):
+    """Move the legend under the x-axis title and drop the extra top legend strip, so the
+    turn-label row above the plot holds only labels."""
+    h = float(fig.layout.height or 300)
+    fig.update_layout(margin_t=_TOP_MARGIN, margin_b=95,
+                      legend=dict(orientation="h", yanchor="top", y=-(70.0 / h), xanchor="left", x=0,
+                                  font=dict(size=12), yref="paper"))
+    # add_turn_bands raises labels for multi-trace figures; restore the low label row.
+    fig.layout.meta = dict(legend_below=True)
+
+
 def fig_accel_axes(tl, events, height=300):
     """Acceleration in the ski frame: a_long_g (forward), a_lat_g (left), a_vert_g (up), with a
     horizontal legend between the plot and the turn-label row."""
@@ -334,6 +347,7 @@ def fig_accel_axes(tl, events, height=300):
                             ("a_vert_g", "up (ski Z)", TOKENS["right"])):
         fig.add_trace(_sc(d["t_s"], d[col], name, colr))
     apply_template(fig, height=height, y_title="acceleration, ski frame (g)")
+    _legend_below(fig)
     return add_turn_bands(fig, events)
 
 
@@ -347,6 +361,7 @@ def fig_orientation(tl, events, calibrated: bool, height=300):
     fig.add_trace(_sc(d["t_s"], d["pitch_deg"], "pitch estimate", TOKENS["muted"], dash="dash"))
     apply_template(fig, height=height,
                    y_title="Angle (°)")
+    _legend_below(fig)
     return add_turn_bands(fig, events)
 
 

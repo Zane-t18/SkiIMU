@@ -222,8 +222,13 @@ h1, h2, h3, h4 { color: @text@; letter-spacing: -0.01em; }
   [data-testid="stSidebarNav"] a, [data-testid="stSidebarNavLink"] { min-height: 44px; display: flex; align-items: center; }
   [data-testid="stToggle"] label, [data-testid="stCheckbox"] label { min-height: 44px; align-items: center; }
   [data-testid="stExpander"] summary, [data-testid="stPopover"] button { min-height: 44px; }
-  [data-baseweb="tab"] { min-height: 44px; }
-  .block-container { padding: 1rem .8rem 3rem .8rem; }
+  [data-testid="stButtonGroup"] button, [data-testid="stSidebarCollapseButton"] button,
+  [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] { min-height: 44px; min-width: 44px; }
+  [data-baseweb="tab"], [data-testid="stTab"] { min-height: 44px; }
+  [data-baseweb="tab-list"] { gap: 12px !important; }
+  [data-testid="stTab"] { padding-left: 0 !important; padding-right: 0 !important; }
+  [data-testid="stTab"] p, [data-baseweb="tab-list"] button p { font-size: 14px !important; }
+  .block-container { padding: 4rem .8rem 3rem .8rem; }
   .ski-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 8px; }
   .ski-value { font-size: @val_small@; }
 }
