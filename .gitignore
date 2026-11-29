@@ -29,3 +29,6 @@ desktop.ini
 
 # --- Large files: keep raw recordings under ~50 MB each; bigger ones stay local ---
 *.zip
+
+# --- Claude Code personal settings (agents in .claude/agents ARE committed) ---
+.claude/settings.local.json

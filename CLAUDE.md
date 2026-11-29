@@ -25,7 +25,7 @@ Zane is a beginner at coding. Explain changes at the level of ideas (what and wh
 | `data/raw/` | Real bench recordings (`*.csv` + `*.meta.json`). Never edit or delete; they are the evidence for the notebook. |
 | `data/config`, `data/annotations`, `data/summary` | Mounting calibration, hand-marked turns, saved summaries. |
 | `demo_data/` | **SYNTHETIC** recordings with stored "truth" files (incl. `foot_position/`). |
-| `docs/` | `GUIDE.md` (full guide, Parts A–G), `RP2040_SETUP.md`, `SD_Logger_Plan.md` (superseded plan). |
+| `docs/` | `GUIDE.md` (full guide, Parts A–G), `RP2040_SETUP.md`, `SD_Logger_Plan.md` (superseded plan), `DASHBOARD_REDESIGN.md` (current build spec). |
 | `runner/` | `ski_runner.py`: lets a Claude session start a fixed list of bench jobs on the PC (see `runner/README.txt`). |
 
 ## Commands (run from the project root)
@@ -40,6 +40,14 @@ Zane is a beginner at coding. Explain changes at the level of ideas (what and wh
 3. Changing the CSV format means changing both firmwares, `ski_core.py` parsing, `DEFINITIONS.md` and the tests together.
 4. Memory budget: Uno sketch uses 87.5 % flash / 60.4 % RAM; RP2040 uses 78 % RAM. Check sizes after firmware changes.
 5. Keep docs in step: if behaviour changes, update `README.md` / `docs/GUIDE.md` / `python/DEFINITIONS.md` where they describe it.
+
+## Subagents (`.claude/agents/`)
+The main session plans, splits work, integrates and does the final review. Delegate:
+- `ui-builder` (Sonnet): implement one page or module at a time; run several in parallel only on different files.
+- `test-runner` (Haiku): run the self-test after every change; returns a short summary.
+- `screenshot-checker` (Haiku): headless screenshots at 1440/390 px, checked against the spec.
+- `code-reviewer` (Sonnet): read-only review of the diff before each commit.
+Current project: dashboard redesign, spec in `docs/DASHBOARD_REDESIGN.md`.
 
 ## Git and GitHub
 - Repository: https://github.com/Zane-t18/SkiIMU (private for now; see notebook N8 for the going-public checklist and licence decision). Default branch `main`.
