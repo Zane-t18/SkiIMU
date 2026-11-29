@@ -69,7 +69,7 @@ This page is only the map and the 10-minute quick start.
 Five pages, in this order: **Import, Analyze, Compare, Calibrate, Reference**. Analyze is the start page.
 
 * **Import:** copies the runs from the RP2040 logger onto the PC and checks them (it never deletes anything on the logger). Tested only against a simulated logger **[SIMULATED]**.
-* **Analyze:** one recording. Number tiles, then tabs *Overview*, *Turns*, *Data quality*, *Session notes*. The **Quality** chip jumps to the Data quality tab; **Settings** holds the filter and turn-detection options (with **Reset to defaults**); **Save to summary** stores the result.
+* **Analyze:** one recording. Number tiles, then tabs *Overview*, *Turns*, *Data quality*, *Session notes*. The **Quality** chip jumps to the Data quality tab; the **Turn detection & filters** panel at the top of the Overview tab holds the filter and turn-detection sliders (with a list of near-miss stretches that were "not counted as turns"); **Settings** holds events auto/manual, bias, channel and display options; **Save to summary** stores the result.
 * **Compare:** two sessions side by side, with the list of differences between them.
 * **Calibrate:** the sensor-mounting calibration.
 * **Reference:** what every number means.

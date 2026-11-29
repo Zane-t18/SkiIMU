@@ -831,11 +831,92 @@ def G3b_dashboard_defaults_match_core():
     prm = {f.name: f.default for f in dataclasses.fields(sc.DetectionParams)}
     want = {"an_cutoff": cfg["lowpass_hz"], "an_bias": cfg["bias_source"], "an_channel": prm["channel"],
             "an_start": prm["start_dps"], "an_end": prm["end_dps"], "an_minpeak": prm["min_peak_dps"],
-            "an_mindur": prm["min_duration_s"], "an_merge": prm["merge_gap_s"], "an_minnet": prm["min_net_deg"]}
+            "an_mindur": prm["min_duration_s"], "an_merge": prm["merge_gap_s"], "an_minnet": prm["min_net_deg"],
+            "an_smooth": cfg["detect_smooth_hz"]}
     for k, v in want.items():
         assert dflt[k] == v, (k, dflt[k], v)
     ui_only = {"an_mode", "an_orient", "an_raw", "an_axis"}
     assert set(dflt) == set(want) | ui_only, set(dflt) ^ (set(want) | ui_only)
+
+
+@test
+def G5_detection_explain():
+    import dataclasses
+    sys.path.insert(0, str(ROOT / "python"))
+    from detect_explain import explain_candidates
+
+    def timeline(name, **cfgkw):
+        rec = sc.load_recording(DEMO / name)
+        df, sid, _ = sc.select_session(rec, None)
+        return sc.process_session(df, rec.sessions.get(sid, {}), sc.ProcessingConfig(**cfgkw))
+
+    # (a) kept candidates == detect_turns, exactly, for default and non-default settings
+    sets = [({}, {}), ({}, dict(min_duration_s=0.2, min_net_deg=20.0)),
+            (dict(detect_smooth_hz=12.0), dict(min_peak_dps=150.0)),
+            (dict(detect_smooth_hz=3.0, lowpass_hz=8.0), dict(start_dps=60.0, end_dps=30.0, merge_gap_s=0.6))]
+    for name in ("DEMO_run_A.csv", "DEMO_run_B.csv"):
+        for cfgkw, prmkw in sets:
+            tl = timeline(name, **cfgkw)
+            p = sc.DetectionParams(**prmkw)
+            ev = sc.detect_turns(tl, p)
+            cand = explain_candidates(tl, p)
+            kept = cand[cand["kept"]].sort_values("t_start_s").reset_index(drop=True)
+            assert len(kept) == len(ev), (name, cfgkw, prmkw, len(kept), len(ev))
+            assert (kept["t_start_s"].to_numpy() == ev["t_start_s"].to_numpy()).all()
+            assert (kept["t_end_s"].to_numpy() == ev["t_end_s"].to_numpy()).all()
+            assert (kept["sign"].to_numpy() == ev["sign"].to_numpy()).all()
+            assert (kept["direction"].to_numpy() == ev["direction"].to_numpy()).all()
+            assert all(len(r) == 0 for r in kept["reasons"]) and all(len(r) > 0 for r in cand[~cand["kept"]]["reasons"])
+
+    # (b) a narrow ~200 deg/s yaw spike among normal turns is not kept, and the reasons say why
+    tl = timeline("DEMO_run_A.csv")
+    t = tl.df["t_s"].to_numpy()
+    tl2 = sc.Timeline(df=tl.df.copy(), fs=tl.fs, cfg=tl.cfg, info=tl.info, warnings=[])
+    quiet = (np.abs(tl.df["yaw_rate_dps"].to_numpy()) < 15)
+    gap = None
+    for i in range(len(t) - 150):               # find 1.5 s of near-stillness to put the spike in
+        if quiet[i:i + 150].all():
+            gap = i + 60
+            break
+    if gap is None:                             # none in the data: build the spike on a flat stretch instead
+        tl2.df.loc[:, "yaw_rate_dps"] = 0.0
+        gap = 100
+    x = tl2.df["yaw_rate_dps"].to_numpy().copy()
+    spike_t = t[gap]
+    x[gap - 15:gap + 16] = 200.0 * np.exp(-0.5 * ((t[gap - 15:gap + 16] - spike_t) / 0.05) ** 2)
+    tl2.df["yaw_rate_dps"] = x
+    p = sc.DetectionParams(min_peak_dps=60.0, start_dps=30.0)
+    cand = explain_candidates(tl2, p)
+    hit = cand[(cand["t_start_s"] <= spike_t) & (cand["t_end_s"] >= spike_t)]
+    assert len(hit) == 1, cand
+    h = hit.iloc[0]
+    assert not h["kept"] and any(("too short" in r) or ("too little rotation" in r) for r in h["reasons"]), h["reasons"]
+    ev0 = sc.detect_turns(tl2, p)
+    assert not ((ev0["t_start_s"] <= spike_t) & (ev0["t_end_s"] >= spike_t)).any()
+    p2 = sc.DetectionParams(min_peak_dps=60.0, start_dps=30.0, min_duration_s=0.05, min_net_deg=1.0)
+    ev1 = sc.detect_turns(tl2, p2)
+    assert ((ev1["t_start_s"] <= spike_t) & (ev1["t_end_s"] >= spike_t)).any()
+
+    # (c) the dashboard: panel exists, sliders are not in the popover, slider changes the count, Present hides it
+    at = new_app(source="demo")
+    goto(at, "views/analyze.py")
+    no_exc(at, "analyze panel")
+    exp = [e for e in at.expander if e.label.startswith("Turn detection & filters")]
+    assert exp, [e.label for e in at.expander]
+    keys = {"an_cutoff", "an_smooth", "an_start", "an_end", "an_minpeak", "an_mindur", "an_minnet", "an_merge"}
+    in_panel = {sl.key for sl in exp[0].slider}
+    assert in_panel == keys, in_panel ^ keys
+    pop = [p_ for p_ in at.get("popover") if p_.proto.popover.label.startswith("Settings")][0]
+    assert not any(sl.key in keys for sl in at.sidebar.slider) and         not any(getattr(c, "key", None) in keys for c in pop.children.values()), "sliders still in the popover"
+    n0 = int(tile_values(at)[0])
+    at.session_state["an_minnet"] = 180
+    at.run()
+    no_exc(at, "large an_minnet")
+    assert int(tile_values(at)[0]) < n0, (n0, tile_values(at))
+    at = new_app(source="demo", present=True)
+    goto(at, "views/analyze.py")
+    no_exc(at, "analyze present")
+    assert not [e for e in at.expander if e.label.startswith("Turn detection & filters")]
 
 
 @test

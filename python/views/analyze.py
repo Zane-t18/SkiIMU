@@ -15,6 +15,7 @@ import streamlit as st
 
 import ski_core as sc
 import ski_plots as sp
+from detect_explain import explain_candidates, slider_hint
 from ui_common import (HERE, add_turn_bands, apply_template, cached_recording, data_root, fmt_angle, fmt_g,
                        fmt_rate, fmt_time, is_demo, list_recordings, mount_path, number_tiles, present,
                        present_caption, quality_list, show_df, show_fig, status_chip, synthetic_badge)
@@ -27,8 +28,11 @@ MOUNT_PATH = mount_path()
 DEFAULTS = {
     "an_cutoff": 15.0, "an_bias": "auto", "an_mode": "Automatic (thresholds)", "an_channel": "yaw",
     "an_start": 40, "an_end": 20, "an_minpeak": 100, "an_mindur": 0.4, "an_merge": 0.25, "an_minnet": 45,
+    "an_smooth": 6.0,   # = ProcessingConfig.detect_smooth_hz (tests/test_system.py G3b checks)
     "an_orient": True, "an_raw": False, "an_axis": "",
 }
+# Keys of the "Turn detection & filters" panel (Overview tab); the Settings popover owns all the others.
+PANEL_KEYS = ["an_cutoff", "an_smooth", "an_start", "an_end", "an_minpeak", "an_mindur", "an_minnet", "an_merge"]
 MODES = ["Automatic (thresholds)", "Manual (my annotations)"]
 MORE = ["Roll rate", "Pitch rate", "Acceleration by axis", "Orientation estimate"]
 
@@ -52,14 +56,27 @@ def _init_settings(axis_options):
 
 
 def _reset_settings(axis_options):
+    """Settings popover Reset: resets only the popover's own keys (the panel has its own Reset button)."""
     for k, v in DEFAULTS.items():
-        st.session_state[k] = v
+        if k not in PANEL_KEYS:
+            st.session_state[k] = v
     st.session_state["an_axis"] = axis_options[0]
+
+
+def _reset_panel():
+    for k in PANEL_KEYS:
+        st.session_state[k] = DEFAULTS[k]
+
+
+def _panel_changed() -> bool:
+    return any(st.session_state.get(k) != DEFAULTS[k] for k in PANEL_KEYS)
 
 
 def _settings_changed(axis_options) -> bool:
     ss = st.session_state
     for k, v in DEFAULTS.items():
+        if k in PANEL_KEYS:
+            continue
         want = axis_options[0] if k == "an_axis" else v
         if ss.get(k) != want:
             return True
@@ -220,7 +237,7 @@ def page_analyze():
     s = {k: ss[k] for k in DEFAULTS}
     use_R = R if (R is not None and s["an_axis"].startswith("Saved")) else None
     cutoff, channel = s["an_cutoff"], s["an_channel"]
-    cfg = sc.ProcessingConfig(lowpass_hz=cutoff, bias_source=s["an_bias"],
+    cfg = sc.ProcessingConfig(lowpass_hz=cutoff, detect_smooth_hz=float(s["an_smooth"]), bias_source=s["an_bias"],
                               mounting=None if use_R is None else use_R.tolist())
     params = sc.DetectionParams(channel=channel, start_dps=float(s["an_start"]), end_dps=float(s["an_end"]),
                                 min_peak_dps=float(s["an_minpeak"]), min_duration_s=float(s["an_mindur"]),
@@ -353,21 +370,9 @@ def page_analyze():
         b1, b2, _ = st.columns([1, 1, 2])
         changed = _settings_changed(axis_options)
         with b1.popover("Settings · changed" if changed else "Settings · defaults"):
-            st.markdown("**Filter**")
-            st.slider("Low-pass cutoff [Hz]", 3.0, 30.0, step=0.5, key="an_cutoff",
-                      help="Zero-phase Butterworth. Lower = smoother but peaks shrink. See 'filter sensitivity' "
-                           "on the Turns tab.")
-            st.markdown("**Turn detection**")
-            st.slider("Start threshold [deg/s]", 10, 300, step=5, key="an_start",
-                      help="A turn must reach at least this rate.")
-            st.slider("Minimum peak rate [deg/s]", 20, 500, step=10, key="an_minpeak")
-            st.slider("Minimum total rotation [deg]", 0, 180, step=5, key="an_minnet")
             st.radio("Events", MODES, key="an_mode")
+            st.caption("Filter and turn-detection sliders are at the top of the Overview tab.")
             st.markdown("**Advanced**")
-            st.slider("Boundary threshold [deg/s]", 5, 150, step=5, key="an_end",
-                      help="Turn boundaries are where the rate crosses this level (hysteresis).")
-            st.slider("Minimum duration [s]", 0.1, 3.0, step=0.05, key="an_mindur")
-            st.slider("Merge same-direction events closer than [s]", 0.0, 1.0, step=0.05, key="an_merge")
             st.selectbox("Gyro bias source", ["auto", "header", "leadin", "none"], key="an_bias",
                          help="header = from the CALIBRATE done on the Arduino; leadin = average of the first "
                               "2 s if the ski was still; auto = header, else lead-in, else none.")
@@ -405,8 +410,49 @@ def page_analyze():
 
     # ================= Overview
     with tab_ov:
+        rejected = pd.DataFrame()
+        if not present():
+            with st.expander("Turn detection & filters · " + ("changed" if _panel_changed() else "defaults"),
+                             expanded=True):
+                cf, cd = st.columns(2)
+                with cf:
+                    st.markdown("**Filters**")
+                    st.slider("Low-pass cutoff [Hz]", 3.0, 30.0, step=0.5, key="an_cutoff",
+                              help="Smooths the charts and metrics. Lower = smoother but peaks shrink. See 'filter "
+                                   "sensitivity' on the Turns tab.")
+                    st.slider("Detection smoothing [Hz]", 2.0, 30.0, step=0.5, key="an_smooth",
+                              help="Turns are found on an extra-smoothed copy of the rate. A narrow spike gets lower "
+                                   "and wider after smoothing; higher = less smoothing.")
+                with cd:
+                    st.markdown("**Turn detection**")
+                    st.slider("Start threshold [deg/s]", 10, 300, step=5, key="an_start",
+                              help="A turn must reach at least this rate.")
+                    st.slider("Boundary threshold [deg/s]", 5, 150, step=5, key="an_end",
+                              help="Turn edges are where the rate crosses this level.")
+                    st.slider("Minimum peak rate [deg/s]", 20, 500, step=10, key="an_minpeak",
+                              help="Rejects turns whose (smoothed) peak is lower.")
+                    st.slider("Minimum duration [s]", 0.1, 3.0, step=0.05, key="an_mindur",
+                              help="Rejects turns shorter than this.")
+                    st.slider("Minimum total rotation [deg]", 0, 180, step=5, key="an_minnet",
+                              help="Rejects turns that rotate the ski less than this.")
+                    st.slider("Merge same-direction events closer than [s]", 0.0, 1.0, step=0.05, key="an_merge",
+                              help="Two same-direction bursts closer than this count as one turn.")
+                st.button("Reset detection & filters", on_click=_reset_panel)
+            if not manual:
+                cand = explain_candidates(tl, params)
+                rejected = cand[(~cand["kept"]) & (cand["shown_peak_dps"] >= params.min_peak_dps)]
         st.markdown("#### Yaw rate (°/s)")
-        show_fig(_rate_fig(tl, "yaw_rate_dps", "yaw_rate_raw_dps", "Yaw rate (°/s)", events, show_raw))
+        show_fig(sp.add_rejected_bands(_rate_fig(tl, "yaw_rate_dps", "yaw_rate_raw_dps", "Yaw rate (°/s)", events, show_raw), rejected))
+        if len(rejected):
+            with st.container(border=True):
+                st.markdown(f"**Not counted as turns ({len(rejected)})**")
+                for r in rejected.itertuples():
+                    st.markdown(f"- {r.t_start_s:.2f}–{r.t_end_s:.2f} s · peak {r.shown_peak_dps:.0f} °/s · "
+                                + "; ".join(r.reasons) + "  \n  "
+                                + f"_Try: {slider_hint(r.reasons)}._")
+        if (not present() and not manual and channel == "yaw" and len(events) > 1
+                and (np.diff(events["sign"].to_numpy()) == 0).any()):
+            st.caption("Two turns in the same direction in a row — a turn between them may have been missed.")
         present_caption("Each shaded band is one turn around a buoy; the higher the peak, the faster the ski rotated.")
         st.caption("Shaded bands = detected turns (blue L = left / positive yaw, orange R = right / negative). Band edges are "
                    "where the rate crosses the boundary threshold: a software definition, not a biomechanical one. "

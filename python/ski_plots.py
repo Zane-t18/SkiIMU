@@ -381,3 +381,20 @@ def fig_still_segments(df, segments, height=320):
                            yanchor="bottom", text=f"still {k}", showarrow=False,
                            font=dict(size=11, color=T["muted"], family=FONT_FAMILY))
     return fig
+
+
+def add_rejected_bands(fig, rejected):
+    """Faint grey bands (and an '×' in the label row) for candidate turns that were NOT counted.
+    `rejected` needs t_start_s and t_end_s columns. Returns `fig`."""
+    T = TOKENS
+    if rejected is None or len(rejected) == 0:
+        return fig
+    h = max(float(fig.layout.height or 280), 1.0)
+    y_label = 1.0 + (30.0 if len(fig.data) > 1 else 4.0) / h
+    for _, e in rejected.iterrows():
+        fig.add_vrect(x0=e["t_start_s"], x1=e["t_end_s"], fillcolor=T["grid"], opacity=0.8,
+                      line_width=1, line_color=T["zero"], line_dash="dot", layer="below")
+        fig.add_annotation(x=(e["t_start_s"] + e["t_end_s"]) / 2, y=y_label, xref="x", yref="paper",
+                           yanchor="bottom", text="×", showarrow=False,
+                           font=dict(size=13, color=T["muted"], family=FONT_FAMILY))
+    return fig

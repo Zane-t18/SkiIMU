@@ -382,17 +382,18 @@ The dashboard has **five pages**, in this order: **Import, Analyze, Compare, Cal
 
 A turn is **an interval where the smoothed rotation rate about the chosen axis (default: ski yaw) is large**:
 
+* the rate is first smoothed a little more (**Detection smoothing**, default 6 Hz, used only to find turns; a narrow spike gets lower and wider);
 * it must reach at least **Start threshold** (default 40 deg/s) *and* a **Minimum peak** (100 deg/s);
 * its edges are where the rate falls back to the **Boundary threshold** (default 20 deg/s) — two thresholds ("hysteresis") so noise near the line doesn't chop one turn into several;
 * shorter than **Minimum duration** (0.4 s) or rotating less than **Minimum total rotation** (45°) → rejected;
 * same-direction events closer than **Merge gap** (0.25 s) are merged;
 * left and right turns are searched separately (a slalom turn changes the sign).
 
-All of these are in the **Settings** popover on the Analyze page (see E4). The detection channel can be yaw, roll, pitch or total |ω|.
+All of these are in the **Turn detection & filters** panel at the top of the Analyze *Overview* tab, right above the yaw chart (see E4). The detection channel can be yaw, roll, pitch or total |ω|.
 
 **What this does not tell you:** where "initiation", "apex" or "exit" are. The window is defined by thresholds; the metrics `peak time` and the three "thirds" are *descriptive* only. If you want phases, you must define them (e.g. from video) and test whether any signal feature reproduces them — see G6.
 
-**Manual alternative:** open **Settings → Turn detection** and set *Events* to *Manual*, then use the **Session notes** tab to edit the turns. Add one row per turn (start/end time in seconds, read from the graph or from video), or press "Fill the table with the automatically detected events" and edit them. They are saved per recording in `data/annotations/` and are used for all metrics exactly like automatic events. Use this to check the automatic detector, or whenever the detector is wrong.
+**Manual alternative:** open **Settings** and set *Events* to *Manual*, then use the **Session notes** tab to edit the turns. Add one row per turn (start/end time in seconds, read from the graph or from video), or press "Fill the table with the automatically detected events" and edit them. They are saved per recording in `data/annotations/` and are used for all metrics exactly like automatic events. Use this to check the automatic detector, or whenever the detector is wrong.
 
 **Known behaviour** (measured on the synthetic data, which has a made-up turn shape): detected peak yaw rates were within about ±4 % of the true peaks (ratios 0.96–1.03 over 12 turns), but the *net rotation inside the window* came out 6–21 % **below** the true turn rotation (ratios 0.79–0.94), because the slow tails below the boundary threshold are excluded. Real turns will have different tails, so treat these figures as an illustration of the effect, not as your error. Compare net rotation only between runs analysed with the same thresholds, or use manual windows.
 
@@ -403,7 +404,10 @@ All of these are in the **Settings** popover on the Analyze page (see E4). The d
 **Analyze** (start page)
 1. **Sidebar, Recordings list:** newest first, with a search box. Each row shows name, length, turn count (once analysed) and quality.
 2. **Header:** file name and session, then chips: **SYNTHETIC** (demo only), **Quality: OK / WARN / BAD · N notes** (click it to jump to the *Data quality* tab) and the mounting status. Two buttons: **Settings** and **Save to summary**.
-3. **Settings popover** (closed by default; its label says "defaults" or "changed"): *Filter* (low-pass cutoff), *Turn detection* (start threshold, minimum peak, minimum rotation, events auto/manual), *Advanced* (boundary threshold, minimum duration, merge gap, gyro bias source, channel, axis mapping, raw overlay, orientation). **Reset to defaults** puts everything back.
+3. **Turn detection & filters panel** (top of the *Overview* tab, open by default, hidden in Present mode; its title says "defaults" or "changed"). Left, *Filters*: **Low-pass cutoff** (smooths charts and metrics) and **Detection smoothing** (turns are found on an extra-smoothed copy of the rate; higher = less smoothing, so narrow spikes keep more of their height). Right, *Turn detection*: start threshold, boundary threshold, minimum peak rate, minimum duration, minimum total rotation, merge gap. **Reset detection & filters** puts just these back. Because the sliders sit right above the yaw chart you can move one and watch the shaded turns change.
+   **Not counted as turns:** under the yaw chart (automatic mode) the dashboard lists stretches of fast rotation that were close to being turns but failed a test, for example `5.13–5.47 s · peak 216 °/s · too short (0.34 s < 0.40 s); too little rotation (42° < 45°)`, and says which slider would change it. They are also drawn as faint grey bands marked ×. If two turns in a row go the same direction, a line warns that a turn between them may have been missed.
+   **Tip:** the defaults were chosen for on-water turns. Quick hand-made bench turns are narrower, so when testing on the bench lower *Minimum duration* and *Minimum total rotation* (or raise *Detection smoothing*) until the turns you really made are counted. Write the settings down: they are saved with the summary.
+   **Settings popover** (closed by default; "defaults" or "changed"): events auto/manual, gyro bias source, channel, axis mapping, raw overlay, orientation. Its **Reset to defaults** resets only those; the panel has its own reset.
 4. **Number tiles:** turns found (left · right), mean turn duration, mean peak yaw rate (with SD), recording length and measured rate.
 5. **Four tabs:**
    * **Overview:** yaw-rate chart with turns shaded (blue = left, orange = right, labelled L1, R2 ... above the chart), total-acceleration chart, and "More signals" buttons that each open one extra chart (roll rate, pitch rate, acceleration by axis, orientation estimate).
