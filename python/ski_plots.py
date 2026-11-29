@@ -63,26 +63,26 @@ def fig_overview(tl, events, dark=False, show_orientation=True, show_raw=False):
                         specs=[[{}], [{}], [{"secondary_y": True}]] + ([[{}]] if show_orientation else []))
     for ax in ("yaw", "roll", "pitch"):
         if show_raw:
-            fig.add_trace(go.Scattergl(x=d["t_s"], y=d[f"{ax}_rate_raw_dps"], name=f"{ax} (unfiltered)",
+            fig.add_trace(go.Scatter(x=d["t_s"], y=d[f"{ax}_rate_raw_dps"], name=f"{ax} (unfiltered)",
                                        line=dict(color=p[ax], width=1), opacity=0.35, legendgroup=ax,
                                        showlegend=False), row=1, col=1)
-        fig.add_trace(go.Scattergl(x=d["t_s"], y=d[f"{ax}_rate_dps"], name=LABEL[ax],
+        fig.add_trace(go.Scatter(x=d["t_s"], y=d[f"{ax}_rate_dps"], name=LABEL[ax],
                                    line=dict(color=p[ax], width=2), legendgroup=ax), row=1, col=1)
     names = {"long": "forward (ski X)", "lat": "left (ski Y)", "vert": "up (ski Z)"}
     cols = {"long": p["roll"], "lat": p["pitch"], "vert": p["yaw"]}
     for ax in ("long", "lat", "vert"):
-        fig.add_trace(go.Scattergl(x=d["t_s"], y=d[f"a_{ax}_g"], name=f"accel {names[ax]}",
+        fig.add_trace(go.Scatter(x=d["t_s"], y=d[f"a_{ax}_g"], name=f"accel {names[ax]}",
                                    line=dict(color=cols[ax], width=2)), row=2, col=1)
-    fig.add_trace(go.Scattergl(x=d["t_s"], y=d["omega_mag_dps"], name="|angular rate| [deg/s]",
+    fig.add_trace(go.Scatter(x=d["t_s"], y=d["omega_mag_dps"], name="|angular rate| [deg/s]",
                                line=dict(color=p["yaw"], width=2)), row=3, col=1, secondary_y=False)
-    fig.add_trace(go.Scattergl(x=d["t_s"], y=d["a_mag_g"], name="|acceleration| [g]",
+    fig.add_trace(go.Scatter(x=d["t_s"], y=d["a_mag_g"], name="|acceleration| [g]",
                                line=dict(color=p["other"], width=2, dash="dot")), row=3, col=1, secondary_y=True)
     if show_orientation:
-        fig.add_trace(go.Scattergl(x=d["t_s"], y=d["roll_deg"], name="roll estimate",
+        fig.add_trace(go.Scatter(x=d["t_s"], y=d["roll_deg"], name="roll estimate",
                                    line=dict(color=p["roll"], width=2)), row=4, col=1)
-        fig.add_trace(go.Scattergl(x=d["t_s"], y=d["pitch_deg"], name="pitch estimate",
+        fig.add_trace(go.Scatter(x=d["t_s"], y=d["pitch_deg"], name="pitch estimate",
                                    line=dict(color=p["pitch"], width=2)), row=4, col=1)
-        fig.add_trace(go.Scattergl(x=d["t_s"], y=d["yaw_rel_deg"], name="yaw, RELATIVE (drifts)",
+        fig.add_trace(go.Scatter(x=d["t_s"], y=d["yaw_rel_deg"], name="yaw, RELATIVE (drifts)",
                                    line=dict(color=p["yaw"], width=2, dash="dash")), row=4, col=1)
     if len(events):
         _shade_events(fig, events, dark, list(range(1, rows + 1)))
@@ -163,14 +163,14 @@ def fig_raw_inspector(df, dark=False):
                                         "Row-to-row time step [ms] and flagged rows"])
     cols = [p["yaw"], p["roll"], p["pitch"]]
     for c, nm, colr in zip(("gx_dps", "gy_dps", "gz_dps"), ("gx", "gy", "gz"), cols):
-        fig.add_trace(go.Scattergl(x=t, y=df[c], name=nm, line=dict(color=colr, width=1.5), legendgroup="g"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=t, y=df[c], name=nm, line=dict(color=colr, width=1.5), legendgroup="g"), row=1, col=1)
     for c, nm, colr in zip(("ax_g", "ay_g", "az_g"), ("ax", "ay", "az"), cols):
-        fig.add_trace(go.Scattergl(x=t, y=df[c], name=nm, line=dict(color=colr, width=1.5), legendgroup="a"), row=2, col=1)
+        fig.add_trace(go.Scatter(x=t, y=df[c], name=nm, line=dict(color=colr, width=1.5), legendgroup="a"), row=2, col=1)
     for c, nm, colr in zip(("mx_uT", "my_uT", "mz_uT"), ("mx", "my", "mz"), cols):
         if c in df:
-            fig.add_trace(go.Scattergl(x=t, y=df[c], name=nm, line=dict(color=colr, width=1.5), legendgroup="m"), row=3, col=1)
+            fig.add_trace(go.Scatter(x=t, y=df[c], name=nm, line=dict(color=colr, width=1.5), legendgroup="m"), row=3, col=1)
     dt = t.diff() * 1000
-    fig.add_trace(go.Scattergl(x=t, y=dt, name="dt [ms]", mode="lines+markers", marker=dict(size=3),
+    fig.add_trace(go.Scatter(x=t, y=dt, name="dt [ms]", mode="lines+markers", marker=dict(size=3),
                                line=dict(color=p["muted"], width=1)), row=4, col=1)
     if "flags" in df:
         fl = df[df["flags"].fillna(0).astype(int) != 0]
@@ -198,7 +198,7 @@ def fig_mount_poses(df, segments, dark=False):
     t = df["t_ms"] / 1000.0
     fig = go.Figure()
     for c, colr in zip(("ax_g", "ay_g", "az_g"), (p["yaw"], p["roll"], p["pitch"])):
-        fig.add_trace(go.Scattergl(x=t, y=df[c], name=c, line=dict(color=colr, width=2)))
+        fig.add_trace(go.Scatter(x=t, y=df[c], name=c, line=dict(color=colr, width=2)))
     for k, s in enumerate(segments, start=1):
         fig.add_vrect(x0=s.t0, x1=s.t1, fillcolor=p["shade"], opacity=0.18, line_width=0,
                       annotation_text=f"still {k}", annotation_position="top left")
@@ -212,7 +212,7 @@ def fig_timing(df, nominal_hz, dark=False):
     t = df["t_ms"] / 1000.0
     dt = t.diff() * 1000
     fig = go.Figure()
-    fig.add_trace(go.Scattergl(x=t, y=dt, mode="markers", marker=dict(size=4, color=p["yaw"]), name="dt between rows [ms]"))
+    fig.add_trace(go.Scatter(x=t, y=dt, mode="markers", marker=dict(size=4, color=p["yaw"]), name="dt between rows [ms]"))
     if nominal_hz:
         fig.add_hline(y=1000 / nominal_hz, line=dict(color=p["muted"], width=1, dash="dash"),
                       annotation_text="nominal", annotation_position="top left")
