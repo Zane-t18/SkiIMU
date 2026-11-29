@@ -12,7 +12,8 @@ What it checks
   E  the REAL firmware logic (SkiIMU_Logger.ino) compiled on this PC against a software model of the IMU,
      serial port and clock: commands, duplicate START, calibration, fault handling, CSV format
   F  serial_logger.py talking to that simulated board through a pseudo-terminal
-  G  the dashboard pages load without errors
+  G  every dashboard page renders (Streamlit AppTest), demo turns match the stored summary, calibrate default
+  H  Import page and pull_runs against a simulated RP2040 board (lists, skips, saves, rejects corrupt, never deletes)
 
 What it CANNOT check: real I2C wiring, the real ICM-20948, USB behaviour, or real Uno timing.
 Those are covered by the bench tests in docs/GUIDE.md (Part F).
@@ -634,63 +635,319 @@ def F1_logger_end_to_end_and_disconnect():
     assert any("SESSION_STOP" in i for i in q.issues)                         # analysis flags the truncated file
 
 
-# ============================================================ G: dashboard
+# ============================================================ G: dashboard pages (Streamlit AppTest, no browser)
+DASH = str(ROOT / "python" / "dashboard.py")
+PAGES = ["views/import_runs.py", "views/analyze.py", "views/compare.py", "views/calibrate.py", "views/reference.py"]
+
+
+def new_app(**state):
+    """A fresh dashboard AppTest with session-state pre-set (source/present/data_folder ...), already run once."""
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(DASH, default_timeout=180)
+    for k, v in state.items():
+        at.session_state[k] = v
+    at.run()
+    return at
+
+
+def goto(at, page):
+    at.switch_page(page).run()
+    return at
+
+
+def no_exc(at, what):
+    assert not at.exception, (what, [e.value for e in at.exception])
+
+
+def md_text(at):
+    return " ".join(m.value for m in at.markdown)
+
+
+def tile_values(at):
+    import re
+    return re.findall(r'ski-value">([^<]*)', md_text(at))
+
+
+def figure_trace_types(at):
+    types = []
+    for el in at.get("plotly_chart"):
+        spec = json.loads(el.proto.spec)
+        types += [t.get("type", "scatter") for t in spec.get("data", [])]
+    return types
+
+
+def more_signals_group(at):
+    for g in at.get("button_group"):
+        if "Orientation estimate" in [o.content for o in g.proto.options]:
+            return g
+    raise AssertionError("More signals control not found on Analyze")
+
+
 @test
 def G1_dashboard_pages():
-    from streamlit.testing.v1 import AppTest
-    tmp = make_summary_root()
-    for sub in ("raw",):
-        (tmp / sub).mkdir(exist_ok=True)
-    for f in DEMO.glob("DEMO_*.csv"):
-        if "truth" not in f.name:
-            shutil.copy(f, tmp / "raw" / f.name)
-            m = f.with_suffix(".meta.json")
-            if m.exists():
-                shutil.copy(m, tmp / "raw" / m.name)
-    pyfile = str(ROOT / "python" / "dashboard.py")
+    at = new_app(source="demo")
+    no_exc(at, "load")
+    # all five pages render with the demo source
+    for pg in PAGES:
+        goto(at, pg)
+        no_exc(at, pg)
+    # Analyze, recording run A: 6 turns
+    goto(at, "views/analyze.py")
+    rd = at.sidebar.radio[0]
+    assert "DEMO_run_A.csv" in rd.options, rd.options
+    rd.set_value("DEMO_run_A.csv").run()
+    no_exc(at, "run A")
+    assert tile_values(at)[0] == "6" and "Turns found" in md_text(at), tile_values(at)
+    assert "Turns (6)" in [t.label for t in at.tabs], [t.label for t in at.tabs]
+    # manual-events mode (no hand marks yet -> still renders; then two marked turns are used)
+    at.session_state["an_mode"] = "Manual (my annotations)"
+    at.run()
+    no_exc(at, "manual mode")
+    at.session_state["ann_DEMO_run_A.csv"] = {"edited_rows": {}, "deleted_rows": [],
+                                             "added_rows": [{"start_s": 6.5, "end_s": 7.6}, {"start_s": 12.9, "end_s": 14.0}]}
+    at.run()
+    no_exc(at, "manual mode with marks")
+    assert tile_values(at)[0] == "2", tile_values(at)
+    # a broken uploaded CSV is reported, not a crash
+    at = new_app(source="demo", uploaded_csv=("bad.csv", "hello,world\nnot,data\n"))
+    goto(at, "views/analyze.py")
+    no_exc(at, "broken upload")
+    assert any("Could not read this file" in e.value for e in at.error), [e.value for e in at.error]
 
-    def fresh(root):
-        at = AppTest.from_file(pyfile, default_timeout=180)
-        at.run()
-        at.sidebar.text_input[0].set_value(str(root)).run()
-        return at
 
-    def assert_clean(at, what):
-        assert not at.exception, (what, [e.value for e in at.exception])
+@test
+def G2_views_render_demo():
+    for pres in (False, True):
+        at = new_app(source="demo", present=pres)
+        for pg in PAGES:
+            goto(at, pg)
+            no_exc(at, f"{pg} present={pres}")
+            assert "SYNTHETIC" in md_text(at), f"{pg}: SYNTHETIC badge missing (present={pres})"
+            if pg == "views/analyze.py":
+                labels = [b.label for b in at.button]
+                pops = [p.proto.popover.label for p in at.get("popover")]
+                n_dl = len(at.get("download_button"))
+                if pres:
+                    assert not any(l.startswith("Settings") for l in pops), pops
+                    assert "Save to summary" not in labels and n_dl == 0, (labels, n_dl)
+                else:
+                    assert any(l.startswith("Settings") for l in pops) and "Save to summary" in labels
+                # every More-signals option renders, and none draws a WebGL (scattergl) trace
+                opts = [o.content for o in more_signals_group(at).proto.options]
+                assert len(opts) == 4 and "Orientation estimate" in opts, opts
+                for o in opts:
+                    more_signals_group(at).set_value(o).run()
+                    no_exc(at, f"More signals '{o}' present={pres}")
+                    assert at.get("plotly_chart"), f"no chart for {o}"
+                    assert "scattergl" not in figure_trace_types(at), f"scattergl trace for {o}"
+            if pg == "views/compare.py":
+                m = md_text(at)
+                for lab in ("A mean", "B mean", "B − A", "95% CI"):
+                    assert lab in m, f"Compare tile '{lab}' missing (present={pres})"
+            if pg == "views/reference.py":
+                everything = md_text(at) + " ".join(h.value for h in at.subheader) + " ".join(h.value for h in at.header) \
+                    + " ".join(e.label for e in at.expander)
+                assert "How to read the dashboard" in everything
 
-    # page 1 for every demo recording, with the saved mounting
-    at = fresh(tmp)
-    assert_clean(at, "load")
-    names = [o for o in at.selectbox[0].options]
-    assert any("DEMO_run_A" in n for n in names)
-    at.selectbox[0].select([o for o in at.selectbox[0].options if "DEMO_run_A" in o][0]).run()
-    assert_clean(at, "run A")
-    assert any("Turns: 6 found" in s.value for s in at.subheader), [s.value for s in at.subheader]
-    q = [m.value for m in at.metric if m.label == "Data quality"]
-    assert q and ("WARN" in q[0] or "OK" in q[0])
-    # manual-events mode
-    radios = [r for r in at.sidebar.radio if r.label == "Events"]
-    radios[0].set_value("Manual (my annotations)").run()
-    assert_clean(at, "manual mode")
-    # page 2 (compare)
-    at = fresh(tmp)
-    at.sidebar.radio[0].set_value("2 · Compare sessions").run()
-    assert_clean(at, "compare")
-    assert at.multiselect, "compare page did not render the session chooser"
-    # page 3 (mounting)
-    at = fresh(tmp)
-    at.sidebar.radio[0].set_value("3 · Mounting calibration").run()
-    assert_clean(at, "mounting")
-    # page 4
-    at = fresh(tmp)
-    at.sidebar.radio[0].set_value("4 · Definitions & cautions").run()
-    assert_clean(at, "definitions")
-    # a damaged file in the data folder is reported, not a crash
-    (tmp / "raw" / "zzz_broken.csv").write_text("this,is,not\na recording\n")
-    at = fresh(tmp)
-    at.selectbox[0].select([o for o in at.selectbox[0].options if "zzz_broken" in o][0]).run()
-    assert_clean(at, "broken file")
-    assert at.error, "a broken file should produce a visible error message"
+
+@test
+def G3_demo_turns_match_summary():
+    # The stored demo_data/summary/turns_all.csv must be what the analysis gives today (default settings,
+    # no mounting). Excluded columns: NONE - the stored file has no analysis date/time column ("date" is the
+    # recording date from the .meta.json, which is fixed), so every column is compared.
+    import analyze_cli
+    tmp = Path(tempfile.mkdtemp())
+    import contextlib
+    import io
+    for name in ("DEMO_run_A.csv", "DEMO_run_B.csv"):
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert analyze_cli.main([str(DEMO / name), "--save", "--root", str(tmp)]) == 0
+    assert sorted(p.name for p in tmp.iterdir()) == ["summary"]            # wrote only under tmp
+    new = pd.read_csv(tmp / "summary" / "turns_all.csv")
+    ref = pd.read_csv(DEMO / "summary" / "turns_all.csv")
+    key = ["file", "event_id", "direction"]
+    new = new.sort_values(key).reset_index(drop=True)
+    ref = ref.sort_values(key).reset_index(drop=True)
+    assert list(new.columns) == list(ref.columns), set(new.columns) ^ set(ref.columns)
+    assert new[key].equals(ref[key]), (new[key], ref[key])
+    assert len(new) == len(ref) and set(new["file"]) == {"DEMO_run_A.csv", "DEMO_run_B.csv"}
+    for c in ref.columns:
+        if c in key:
+            continue
+        if pd.api.types.is_numeric_dtype(ref[c]) and pd.api.types.is_numeric_dtype(new[c]):
+            assert np.allclose(new[c].to_numpy(float), ref[c].to_numpy(float), rtol=0, atol=1e-9, equal_nan=True), c
+        else:
+            assert new[c].fillna("").astype(str).equals(ref[c].fillna("").astype(str)), c
+
+
+@test
+def G4_calibrate_default_file():
+    sys.path.insert(0, str(ROOT / "python" / "views"))
+    from calibrate import default_cal_index
+    assert default_cal_index(["newer.csv", "My_CAL.csv", "a.csv"]) == 1
+    assert default_cal_index(["newer.csv", "a.csv"]) == 0
+    assert default_cal_index([]) == 0
+    # page: newest recording is not a calibration; the older "*cal*" file must be the default
+    tmp = Path(tempfile.mkdtemp())
+    (tmp / "raw").mkdir()
+    shutil.copy(DEMO / "DEMO_mount_cal.csv", tmp / "raw" / "my_calibration.csv")
+    time.sleep(1.1)
+    shutil.copy(DEMO / "DEMO_run_A.csv", tmp / "raw" / "newer_run.csv")
+    at = new_app(source="mine", data_folder=str(tmp))
+    goto(at, "views/calibrate.py")
+    no_exc(at, "calibrate (mine)")
+    sel = [s for s in at.selectbox if s.label == "Calibration recording"]
+    assert sel and sel[0].value.name == "my_calibration.csv", [s.value for s in at.selectbox]
+    # demo source defaults to the demo calibration file
+    at = goto(new_app(source="demo"), "views/calibrate.py")
+    sel = [s for s in at.selectbox if s.label == "Calibration recording"]
+    assert sel and sel[0].value.name == "DEMO_mount_cal.csv", [s.value for s in at.selectbox]
+
+
+# ============================================================ H: import from the RP2040 (fake board)
+sys.path.insert(0, str(ROOT / "tests"))
+
+
+class patched_board:
+    """Context manager: pull_runs opens a fake board instead of a real serial port (port finding patched too)."""
+    def __init__(self, make_board):
+        self.make_board = make_board
+        self.boards = []
+
+    def __enter__(self):
+        import pull_runs as pr
+        self.pr, self.old = pr, (pr.open_board, pr.find_port, pr.list_ports)
+
+        def opener(port):
+            b = self.make_board()
+            self.boards.append(b)
+            return b
+        pr.open_board, pr.find_port, pr.list_ports = opener, (lambda port=None: port or "COM9"), (lambda: [])
+        return self
+
+    def __exit__(self, *a):
+        self.pr.open_board, self.pr.find_port, self.pr.list_ports = self.old
+
+
+def run_pull_cli(out, argv=(), make_board=None):
+    """Run pull_runs.main against a fake board; returns (exit code, board, stdout)."""
+    import contextlib
+    import io
+    import pull_runs as pr
+    import fake_rp2040
+    buf = io.StringIO()
+    with patched_board(make_board or fake_rp2040.FakeBoard) as pb, contextlib.redirect_stdout(buf):
+        code = pr.main(["--port", "COM9", "--out", str(out), *argv])
+    return code, pb.boards[-1], buf.getvalue()
+
+
+def run_import_page(root, make_board=None, do_import=True):
+    """Drive the Import page: Connect, then Import. Returns (at, boards)."""
+    import fake_rp2040
+    with patched_board(make_board or fake_rp2040.FakeBoard) as pb:
+        at = new_app(source="mine", data_folder=str(root))
+        goto(at, "views/import_runs.py")
+        no_exc(at, "import page")
+        conn = [b for b in at.button if b.label.startswith("Connect")]
+        assert conn and not conn[0].disabled, [b.label for b in at.button]
+        conn[0].click().run()
+        no_exc(at, "connect")
+        if do_import:
+            imp = [b for b in at.button if b.label.startswith("Import ") and "run" in b.label]
+            assert imp, [b.label for b in at.button]
+            imp[0].click().run()
+            no_exc(at, "import")
+    return at, pb.boards
+
+
+@test
+def H1_import_lists_and_skips():
+    import pull_runs as pr
+    import fake_rp2040
+    out = Path(tempfile.mkdtemp())
+    b = fake_rp2040.FakeBoard()
+    runs = pr.list_runs(b)
+    assert [n for n, _ in runs] == ["s1001.csv", "s1002.csv", "s1003.csv"], runs
+    assert [p["status"] for p in pr.plan_imports(runs, out)] == ["New"] * 3
+    data = pr.fetch_run(b, "s1001.csv")
+    ok, reason, info = pr.check_contents(data, "s1001.csv")
+    assert ok, reason
+    pr.save_run("s1001.csv", data, info, out)
+    st = {p["name"]: p["status"] for p in pr.plan_imports(runs, out)}
+    assert st == {"s1001.csv": "Already imported", "s1002.csv": "New", "s1003.csv": "New"}, st
+    # same name but a different size is NOT "already imported"
+    (out / "RP2040_s1002.csv").write_bytes(b"x")
+    assert {p["name"]: p["status"] for p in pr.plan_imports(runs, out)}["s1002.csv"] == "New"
+    assert b.sent.count("LIST") == 1 and not any(c.startswith("DELETE") for c in b.sent)
+    # the page: first Connect shows 3 runs, all New (nothing in the empty folder)
+    root = Path(tempfile.mkdtemp())
+    at, _ = run_import_page(root, do_import=False)
+    st = {r["name"]: r["status"] for r in at.session_state["imp_scan"]["runs"]}
+    assert st == {"s1001.csv": "New", "s1002.csv": "New", "s1003.csv": "Failed check"}, st
+    # after importing, a second Connect reports the saved runs as already imported
+    run_import_page(root)
+    at, _ = run_import_page(root, do_import=False)
+    st = {r["name"]: r["status"] for r in at.session_state["imp_scan"]["runs"]}
+    assert st == {"s1001.csv": "Already imported", "s1002.csv": "Already imported", "s1003.csv": "Failed check"}, st
+
+
+@test
+def H2_import_saves_like_cli():
+    a, b = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+    code, _, _ = run_pull_cli(a)
+    assert code == 1                                         # one run failed its check -> exit code 1
+    run_import_page(b)                                       # page saves into b/raw
+    fa = sorted(p.name for p in a.iterdir())
+    fb = sorted(p.name for p in (b / "raw").iterdir())
+    assert fa == fb and "RP2040_s1001.csv" in fa and "RP2040_s1001.meta.json" in fa, (fa, fb)
+    for n in fa:
+        if n.endswith(".csv") or n.endswith(".txt"):
+            assert (a / n).read_bytes() == (b / "raw" / n).read_bytes(), n
+        elif n.endswith(".meta.json"):
+            ma, mb = (json.loads((d / n).read_text()) for d in (a, b / "raw"))
+            ma["logger"].pop("pulled_at"), mb["logger"].pop("pulled_at")
+            assert ma == mb, n
+
+
+@test
+def H3_import_rejects_corrupted_run():
+    import fake_rp2040
+    a, root = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+    run_pull_cli(a)
+    at, _ = run_import_page(root)
+    for d in (a, root / "raw"):
+        names = sorted(p.name for p in d.iterdir())
+        assert "RP2040_s1003.csv" not in names, names
+        assert "RP2040_s1003.csv.FAILED_CHECK.txt" in names, names
+        assert "RP2040_s1003.meta.json" not in names
+        assert not any(n.endswith(".part") for n in names)
+    assert "s1003.csv" in md_text(at) and "failed" in md_text(at).lower()
+    # a damaged transfer (board reports a different file CRC-32): nothing at all is written for that run
+    a2, root2 = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+    mk = lambda: fake_rp2040.FakeBoard(bad_transfer={"s1001.csv"})      # noqa: E731
+    run_pull_cli(a2, make_board=mk)
+    at2, _ = run_import_page(root2, make_board=mk)
+    for d in (a2, root2 / "raw"):
+        names = sorted(p.name for p in d.iterdir())
+        assert not any(n.startswith("RP2040_s1001") for n in names), names
+        assert "RP2040_s1002.csv" in names
+    assert "s1001.csv" in md_text(at2) and "failed" in md_text(at2).lower()
+
+
+@test
+def H4_import_never_deletes():
+    root = Path(tempfile.mkdtemp())
+    _, boards = run_import_page(root)
+    assert boards and all(not c.startswith("DELETE") for b in boards for c in b.sent), [b.sent for b in boards]
+    assert any(c == "LIST" for b in boards for c in b.sent) and any(c.startswith("SEND") for b in boards for c in b.sent)
+    assert len(boards[0].files) == 3                                 # everything is still on the board
+    src = (ROOT / "python" / "views" / "import_runs.py").read_text(encoding="utf-8")
+    assert "delete_run" not in src and "DELETE" not in src
+    # the fake does detect a delete: the CLI with --delete sends it
+    out = Path(tempfile.mkdtemp())
+    _, board, _ = run_pull_cli(out, ["--delete"])
+    assert any(c.startswith("DELETE s1001.csv") for c in board.sent), board.sent
+    assert "s1003.csv" in board.files and "s1001.csv" not in board.files      # the corrupted run is never deleted
 
 
 def main():
