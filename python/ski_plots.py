@@ -238,3 +238,122 @@ def fig_trend(turns, metric, order, dark=False, ylabel=None):
     fig.update_yaxes(title_text=ylabel or metric)
     fig.update_layout(showlegend=False)
     return _style(fig, dark, 400)
+
+
+# =====================================================================================
+# Redesign (2026-11) chart helpers. Pure Plotly, no streamlit.  Chart titles belong in
+# the page (st.markdown), NOT in the figure, so nothing can overlap the turn-label row.
+# =====================================================================================
+TOKENS = dict(bg="#F6F7F9", surface="#FFFFFF", border="#E2E5EA", text="#141821", text2="#3A4250",
+              muted="#525B69", left="#1F5FBF", left_band="#DCE7F7", right="#C2570C", right_band="#FBE5D3",
+              ok="#1E7A46", warn="#C08A00", warn_text="#6E4500", warn_bg="#FFF4DB", bad="#B42318",
+              grid="#EEF0F3", zero="#C9CED6", signal="#141821")
+FONT_FAMILY = "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
+_TOP_MARGIN = 34          # px reserved above the plot for turn labels (L1, R2 ...)
+
+
+def apply_template(fig, height=280, y_title=None, x_title="time since START (s)"):
+    """Style `fig` with the SkiIMU look: white surface, light grid, zero line, Inter font,
+    'x unified' hover with exact values, a top margin strip for turn labels, and the
+    legend hidden when the figure has a single trace. Returns `fig`."""
+    T = TOKENS
+    n_traces = len(fig.data)
+    fig.update_layout(
+        height=height, paper_bgcolor=T["surface"], plot_bgcolor=T["surface"],
+        font=dict(family=FONT_FAMILY, color=T["text"], size=13), title=None,
+        margin=dict(l=64, r=16, t=_TOP_MARGIN + (28 if n_traces > 1 else 0), b=48),
+        hovermode="x unified", showlegend=n_traces > 1,
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font=dict(size=12)),
+    )
+    # With a legend, it sits at y just above the plot (inside the extra 28 px), below the label row.
+    if n_traces > 1:
+        fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0,
+                                      font=dict(size=12), yref="paper"))
+    fig.update_xaxes(title_text=x_title, gridcolor=T["grid"], zeroline=False, linecolor=T["zero"],
+                     showline=True, ticks="outside", tickcolor=T["zero"])
+    fig.update_yaxes(title_text=y_title, gridcolor=T["grid"], zeroline=True, zerolinecolor=T["zero"],
+                     zerolinewidth=1, linecolor=T["zero"], showline=False)
+    return fig
+
+
+def add_turn_bands(fig, events):
+    """Shade each turn (blue = left, orange = right) and put its label (L1, R2, ...) in a row
+    ABOVE the plot area (paper y > 1, inside the top margin). Returns `fig`."""
+    T = TOKENS
+    if events is None or len(events) == 0:
+        return fig
+    h = max(float(fig.layout.height or 280), 1.0)
+    y_label = 1.0 + 4.0 / h            # a few px above the axis line
+    # With a multi-trace legend the legend occupies the strip right above the plot; labels go higher.
+    if len(fig.data) > 1:
+        y_label = 1.0 + 30.0 / h
+    for _, e in events.iterrows():
+        left = str(e.get("direction", "")) == "left"
+        right = str(e.get("direction", "")) == "right"
+        fill = T["left_band"] if left else T["right_band"] if right else T["grid"]
+        fig.add_vrect(x0=e["t_start_s"], x1=e["t_end_s"], fillcolor=fill, opacity=1.0,
+                      line_width=0, layer="below")
+        tag = "L" if left else "R" if right else ""
+        fig.add_annotation(x=(e["t_start_s"] + e["t_end_s"]) / 2, y=y_label, xref="x", yref="paper",
+                           yanchor="bottom", text=f"{tag}{int(e['event_id'])}", showarrow=False,
+                           font=dict(size=11, color=T["left"] if left else T["right"] if right else T["muted"],
+                                     family=FONT_FAMILY))
+    return fig
+
+
+def _sc(x, y, name, color, width=1.5, dash=None):
+    return go.Scatter(x=x, y=y, name=name, mode="lines", line=dict(color=color, width=width, dash=dash),
+                      hovertemplate="%{y:.3g}")
+
+
+def fig_signal(tl, column, y_title, events, color=None, height=280):
+    """One signal from `tl.df[column]` against t_s: line 1.5 px (default #141821), turn bands
+    and labels from `events`, no legend. go.Scatter (not Scattergl)."""
+    d = tl.df
+    fig = go.Figure(_sc(d["t_s"], d[column], y_title, color or TOKENS["signal"]))
+    apply_template(fig, height=height, y_title=y_title)
+    return add_turn_bands(fig, events)
+
+
+def fig_accel_axes(tl, events, height=300):
+    """Acceleration in the ski frame: a_long_g (forward), a_lat_g (left), a_vert_g (up), with a
+    horizontal legend between the plot and the turn-label row."""
+    d = tl.df
+    fig = go.Figure()
+    for col, name, colr in (("a_long_g", "forward (ski X)", TOKENS["signal"]),
+                            ("a_lat_g", "left (ski Y)", TOKENS["left"]),
+                            ("a_vert_g", "up (ski Z)", TOKENS["right"])):
+        fig.add_trace(_sc(d["t_s"], d[col], name, colr))
+    apply_template(fig, height=height, y_title="acceleration, ski frame (g)")
+    return add_turn_bands(fig, events)
+
+
+def fig_orientation(tl, events, calibrated: bool, height=300):
+    """Roll and pitch ESTIMATES (deg) on one go.Scatter chart. Relative yaw is NOT drawn here (use
+    fig_signal(tl, 'yaw_rel_deg', ...)). Pages should add the caveat text; when `calibrated` is False
+    that is 'axes uncalibrated - no mounting file'. `calibrated` only adds a note to the y title."""
+    d = tl.df
+    fig = go.Figure()
+    fig.add_trace(_sc(d["t_s"], d["roll_deg"], "roll estimate", TOKENS["signal"]))
+    fig.add_trace(_sc(d["t_s"], d["pitch_deg"], "pitch estimate", TOKENS["muted"], dash="dash"))
+    apply_template(fig, height=height,
+                   y_title="roll / pitch estimate (deg)" + ("" if calibrated else " - uncalibrated"))
+    return add_turn_bands(fig, events)
+
+
+def fig_still_segments(df, segments, height=320):
+    """Raw accelerometer (ax_g, ay_g, az_g) with the still segments shaded and numbered; the
+    restyled version of fig_mount_poses (same inputs: recording df and segments from
+    ski_core.find_stationary_segments)."""
+    T = TOKENS
+    t = df["t_ms"] / 1000.0
+    fig = go.Figure()
+    for c, colr, dash in (("ax_g", T["signal"], None), ("ay_g", T["left"], None), ("az_g", T["right"], None)):
+        fig.add_trace(_sc(t, df[c], c, colr, dash=dash))
+    apply_template(fig, height=height, y_title="raw accelerometer (g)", x_title="time (s)")
+    for k, s in enumerate(segments, start=1):
+        fig.add_vrect(x0=s.t0, x1=s.t1, fillcolor=T["grid"], opacity=1.0, line_width=0, layer="below")
+        fig.add_annotation(x=(s.t0 + s.t1) / 2, y=1.0 + 30.0 / height, xref="x", yref="paper",
+                           yanchor="bottom", text=f"still {k}", showarrow=False,
+                           font=dict(size=11, color=T["muted"], family=FONT_FAMILY))
+    return fig
