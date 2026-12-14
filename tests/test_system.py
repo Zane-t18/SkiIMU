@@ -637,7 +637,7 @@ def F1_logger_end_to_end_and_disconnect():
 
 # ============================================================ G: dashboard pages (Streamlit AppTest, no browser)
 DASH = str(ROOT / "python" / "dashboard.py")
-PAGES = ["views/import_runs.py", "views/analyze.py", "views/compare.py", "views/calibrate.py", "views/reference.py"]
+PAGES = ["views/import_runs.py", "views/analyze.py", "views/motion3d.py", "views/compare.py", "views/calibrate.py", "views/reference.py"]
 
 
 def new_app(**state):
@@ -941,6 +941,109 @@ def G4_calibrate_default_file():
     at = goto(new_app(source="demo"), "views/calibrate.py")
     sel = [s for s in at.selectbox if s.label == "Calibration recording"]
     assert sel and sel[0].value.name == "DEMO_mount_cal.csv", [s.value for s in at.selectbox]
+
+
+# ============================================================ G6: 3D motion mapper (python/motion3d.py)
+def _synthetic_edge_turn(fs=100.0, v=3.0):
+    """A Timeline-like table for a ski that rolls to 40 deg, then swings 180 deg about the WORLD vertical on edge.
+    Rates/accelerations are the exact ideal ski-frame values (Euler kinematics, centripetal accel at v m/s)."""
+    from make_demo_data import euler_to_R
+    t = np.arange(0, 5.5, 1 / fs)
+
+    def ramp(t0, t1, a):                       # smooth 0 -> a between t0 and t1
+        x = np.clip((t - t0) / (t1 - t0), 0, 1)
+        return a * 0.5 * (1 - np.cos(np.pi * x))
+    phi = np.radians(ramp(1.0, 2.0, 40.0))
+    psi = np.radians(ramp(2.5, 4.0, 180.0))
+    dphi, dpsi = np.gradient(phi, 1 / fs), np.gradient(psi, 1 / fs)
+    p, q, r = dphi, dpsi * np.sin(phi), dpsi * np.cos(phi)             # theta = 0
+    Rbw = euler_to_R(phi, np.zeros_like(phi), psi)
+    a_w = np.column_stack([-v * dpsi * np.sin(psi), v * dpsi * np.cos(psi), np.zeros_like(t)]) / 9.80665
+    f = np.einsum("nji,nj->ni", Rbw, a_w + np.array([0, 0, 1.0]))
+    df = pd.DataFrame({"t_s": t, "valid": True, "roll_rate_dps": np.degrees(p), "pitch_rate_dps": np.degrees(q),
+                       "yaw_rate_dps": np.degrees(r), "a_long_g": f[:, 0], "a_lat_g": f[:, 1], "a_vert_g": f[:, 2]})
+    tl = sc.Timeline(df=df, fs=fs, cfg=sc.ProcessingConfig(), info={}, warnings=[])
+    return tl, np.degrees(psi), np.degrees(phi)
+
+
+@test
+def G6_motion3d():
+    import motion3d as m3
+    # (a) exact kinematics: heading 180 deg, edge 40 deg, and the ski-frame yaw integral only 180*cos(40) = 138 deg
+    tl, psi_true, phi_true = _synthetic_edge_turn()
+    mo = m3.motion_from_timeline(tl)
+    h, e = mo["heading_deg"].to_numpy(), mo["edge_deg"].to_numpy()
+    assert abs(h[-1] - 180.0) < 3.0, h[-1]
+    assert abs(np.nanmax(e) - 40.0) < 2.0 and abs(e[-1] - 40.0) < 2.0, (np.nanmax(e), e[-1])
+    assert abs(h[50]) < 1.0 and abs(e[50]) < 1.0                       # still lead-in: level, heading 0
+    yaw_int = float(np.trapezoid(mo["yaw_rate_body_dps"], mo["t_s"]) if hasattr(np, "trapezoid")
+                    else np.trapz(mo["yaw_rate_body_dps"], mo["t_s"]))
+    assert abs(yaw_int - 180 * np.cos(np.radians(40))) < 5.0, yaw_int
+    assert h[-1] - yaw_int > 30.0, "heading must exceed the ski-frame yaw integral on edge"
+    ev = pd.DataFrame({"event_id": [1], "t_start_s": [2.4], "t_end_s": [4.1], "direction": ["left"], "sign": [1]})
+    tt = m3.turn_table(mo, ev)
+    assert len(tt) == 1 and abs(tt["heading_change_deg"][0] - 180) < 4 and tt["difference_deg"][0] > 30
+    # the accelerometer is not allowed to fix the tilt during the hard swing (centripetal ~1 g > gate)
+    assert 0 < mo["acc_trusted"].mean() < 1
+    # (b) demo runs A and B: world heading change per turn vs the generator's net_yaw_deg (SYNTHETIC truth).
+    # net_yaw_deg is the true heading change (psi) of the whole turn. Over the DETECTED window (which leaves out the slow
+    # start and end of the turn) the heading change is 0.9-1.0 of it; over the nominal turn +-0.5 s it must agree within 10 deg.
+    R = mounting_from_demo().R
+    worst_win, worst_ext = 0.0, 0.0
+    for name, tfile in (("DEMO_run_A.csv", "DEMO_run_A_truth.json"), ("DEMO_run_B.csv", "DEMO_run_B_truth.json")):
+        res = run_demo(name, R)
+        mo = m3.motion_from_timeline(res.timeline)
+        tt = m3.turn_table(mo, res.events)
+        truth = truth_info(tfile)["turns"]
+        assert len(tt) == len(truth) == 6
+        for (_, row), tr in zip(tt.iterrows(), truth):
+            assert np.sign(row.heading_change_deg) == np.sign(tr["net_yaw_deg"])
+            ratio = row.heading_change_deg / tr["net_yaw_deg"]
+            assert 0.8 < ratio < 1.05, (name, ratio)
+            # ... and the heading change beats the ski-frame yaw integral (edge ~40-44 deg => cos ~ 0.75)
+            assert abs(row.heading_change_deg) > abs(row.yaw_integral_deg) + 3, (name, row.heading_change_deg, row.yaw_integral_deg)
+            assert 30 < abs(row.peak_edge_deg) < 55, row.peak_edge_deg
+            c, D = tr["center_s"], tr["duration_nominal_s"]
+            hh = np.interp([c - D / 2 - 0.5, c + D / 2 + 0.5], mo["t_s"], mo["heading_deg"])
+            worst_ext = max(worst_ext, abs((hh[1] - hh[0]) - tr["net_yaw_deg"]))
+            worst_win = max(worst_win, abs(row.heading_change_deg - tr["net_yaw_deg"]))
+    assert worst_ext < 10.0, worst_ext
+    assert worst_win < 20.0, worst_win
+    print(f"      G6b: worst |heading change - truth net_yaw| detected window {worst_win:.1f} deg, "
+          f"nominal turn +-0.5 s {worst_ext:.1f} deg")
+    # (c) short_path: constant world acceleration 0.2 g in x for 1.5 s -> x = 0.5 a t^2 within 2 %
+    n = 151
+    t = np.arange(n) / 100.0
+    fake = pd.DataFrame({"t_s": t, "valid": True, "ax_w_g": 0.2, "ay_w_g": 0.0, "az_w_g": 0.0})
+    path, info = m3.short_path(fake, 0.0, 1.5)
+    want = 0.5 * 0.2 * 9.80665 * 1.5 ** 2
+    assert abs(path["x_m"].iloc[-1] - want) / want < 0.02, (path["x_m"].iloc[-1], want)
+    assert abs(path["y_m"].iloc[-1]) < 1e-9 and "ROUGH" in info["note"] and info["error_m"] > 0
+    # a push-and-brake pulse (velocity returns to 0) with a 0.01 g bias: 'detrend' removes most of the drift
+    pulse = 0.3 * np.sin(2 * np.pi * t / 1.5)
+    pm = pd.DataFrame({"t_s": t, "valid": True, "ax_w_g": pulse + 0.01, "ay_w_g": 0.0, "az_w_g": 0.0})
+    clean = m3.short_path(pd.DataFrame({"t_s": t, "valid": True, "ax_w_g": pulse, "ay_w_g": 0.0, "az_w_g": 0.0}), 0, 1.5)[0]
+    e_free = abs(m3.short_path(pm, 0, 1.5, "free")[0]["x_m"].iloc[-1] - clean["x_m"].iloc[-1])
+    e_det = abs(m3.short_path(pm, 0, 1.5, "detrend")[0]["x_m"].iloc[-1] - clean["x_m"].iloc[-1])
+    assert abs(e_free - 0.5 * 0.01 * 9.80665 * 1.5 ** 2) < 0.02 and e_det < 0.3 * e_free, (e_free, e_det)
+    # (d) the page renders with the demo data (Present off and on), is labelled SYNTHETIC, and is in the navigation
+    for pres in (False, True):
+        at = new_app(source="demo", present=pres, selected_recording="DEMO_run_A.csv")
+        goto(at, "views/motion3d.py")
+        no_exc(at, f"3D motion page present={pres}")
+        assert "SYNTHETIC" in md_text(at), "3D motion page: SYNTHETIC badge missing"
+        assert "scattergl" not in figure_trace_types(at)
+        assert at.get("plotly_chart"), "3D motion page drew no chart"
+        sel = [s for s in at.selectbox if s.label == "Window"]
+        assert sel and len(sel[0].options) == 7, [s.options for s in at.selectbox]
+        assert "SYNTHETIC truth: heading change" in " ".join(str(c) for d in at.dataframe for c in d.value.columns), "truth column missing"
+        assert "Mounting: from DEMO_mount_cal.csv (SYNTHETIC)" in md_text(at)
+        edges = [d.value["Peak edge angle (°)"].abs() for d in at.dataframe if "Peak edge angle (°)" in d.value.columns]
+        assert edges and edges[0].min() > 30, edges
+        sel[0].set_value("L1").run()
+        no_exc(at, f"3D motion page, one turn, present={pres}")
+        spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+        assert len(spec.get("frames", [])) >= 10 and len(spec["frames"]) <= 300, len(spec.get("frames", []))
 
 
 # ============================================================ H: import from the RP2040 (fake board)

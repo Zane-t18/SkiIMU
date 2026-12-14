@@ -423,6 +423,8 @@ All of these are in the **Turn detection & filters** panel at the top of the Ana
 
 **Compare** - choose sessions, direction (all/left/right) and a metric. Tiles show the A mean, B mean and B - A with a **95 % confidence interval (Welch t)** and Hedges' g. The list of recorded differences (rope, speed, mounting, filter, thresholds, conditions) stays prominent, with a warning when the comparison is not like-for-like. The explanation of the statistics is in an expander.
 
+**3D motion** - the ski's full 3D orientation rebuilt from the same processed data and the same detection settings as Analyze (an ESTIMATE, **[SIMULATED]**: tested on synthetic data only). Pick a recording and a window (whole run or one turn). You get a flat-board animation (Play/Pause and a time slider) with the path of the nose direction drawn on a sphere, a world-heading chart, the key chart that compares the ski-frame yaw rate with the true heading rate (the ski on edge turns about the world vertical, which the ski-frame yaw rate only partly sees), the edge angle, a per-turn table (world heading change vs ski-frame yaw integral; on demo data also the SYNTHETIC truth), and for one turn a rough top/side path. Limits: orientation is good for seconds to about a minute; heading is relative and slowly drifts; position is rough and drifts within seconds. Definitions: `python/DEFINITIONS.md`. This page is for understanding, and does not change turn detection.
+
 **Calibrate** - the mounting calibration (E5). It opens on the newest file whose name contains `cal`, otherwise the newest file.
 
 **Reference** - `python/DEFINITIONS.md` shown as a page, plus a short "How to read the dashboard".

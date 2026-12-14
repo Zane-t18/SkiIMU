@@ -43,6 +43,7 @@ if not data_root().exists():
 pages = [
     st.Page("views/import_runs.py", title="Import", icon=":material/download:", url_path="import"),
     st.Page("views/analyze.py", title="Analyze", icon=":material/monitoring:", default=True),
+    st.Page("views/motion3d.py", title="3D motion", icon=":material/3d_rotation:", url_path="motion3d"),
     st.Page("views/compare.py", title="Compare", icon=":material/compare_arrows:", url_path="compare"),
     st.Page("views/calibrate.py", title="Calibrate", icon=":material/straighten:", url_path="calibrate"),
     st.Page("views/reference.py", title="Reference", icon=":material/menu_book:", url_path="reference"),

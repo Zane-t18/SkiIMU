@@ -19,7 +19,8 @@ This page is only the map and the 10-minute quick start.
 | `python/rp2040_bench.py` | Automatic bench tests T1–T7 for the RP2040 logger. |
 | `python/axis_check.py` | Bench test 8: does a 90° hand rotation read as 90°? |
 | `python/dashboard.py` | The analysis dashboard (browser): entry point with the sidebar and the page list. |
-| `python/views/` | One file per dashboard page: Import, Analyze, Compare, Calibrate, Reference. |
+| `python/views/` | One file per dashboard page: Import, Analyze, 3D motion, Compare, Calibrate, Reference. |
+| `python/motion3d.py` | 3D motion ESTIMATE (attitude filter, world heading, edge angle, rough short path); used by the 3D motion page. |
 | `python/ui_common.py` | Shared dashboard pieces (status chips, number tiles, SYNTHETIC badge, Present mode, chart style). |
 | `python/.streamlit/config.toml` | Dashboard theme and settings (used when started from `python/`, as `start_dashboard.bat` does). |
 | `python/analyze_cli.py` | Same analysis without a browser (text + optional HTML report). |
@@ -66,10 +67,11 @@ This page is only the map and the 10-minute quick start.
 
 ## The dashboard
 
-Five pages, in this order: **Import, Analyze, Compare, Calibrate, Reference**. Analyze is the start page.
+Six pages, in this order: **Import, Analyze, 3D motion, Compare, Calibrate, Reference**. Analyze is the start page.
 
 * **Import:** copies the runs from the RP2040 logger onto the PC and checks them (it never deletes anything on the logger). Tested only against a simulated logger **[SIMULATED]**.
 * **Analyze:** one recording. Number tiles, then tabs *Overview*, *Turns*, *Data quality*, *Session notes*. The **Quality** chip jumps to the Data quality tab; the **Turn detection & filters** panel at the top of the Overview tab holds the filter and turn-detection sliders (with a list of near-miss stretches that were "not counted as turns"); **Settings** holds events auto/manual, bias, channel and display options; **Save to summary** stores the result.
+* **3D motion:** the ski's tilt and heading rebuilt in 3D (an ESTIMATE): a flat-board animation, world heading vs the ski-frame yaw rate, edge angle, a per-turn table, and a rough path inside one turn (drifts within seconds).
 * **Compare:** two sessions side by side, with the list of differences between them.
 * **Calibrate:** the sensor-mounting calibration.
 * **Reference:** what every number means.
@@ -87,7 +89,7 @@ Status: the new dashboard is tested with demo data, automated checks and screens
 ```
 python tests/test_system.py
 ```
-Expected last line: `33 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
+Expected last line: `34 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
 
 ## What has and has not been verified
 
@@ -100,6 +102,6 @@ Expected last line: `33 passed, 0 failed, 0 skipped` (on Windows without `g++` t
 * **Compiled:** Uno sketch 28,676 B flash (87.5 %), 1,238 B RAM (60.4 %); RP2040 sketch 106,060 B flash, 206,324 B RAM
   (78 %) with arduino-pico 6.3.2 and SparkFun ICM-20948 library 1.3.2.
 * **In simulation only:** the Uno sketch's fault handling (its real code run on a PC against a software model of the
-  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 33 checks).
+  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 34 checks).
 * **Not verified yet:** axis signs and scale (bench test 8), clock accuracy, drift, behaviour in the waterproof case,
   anything on the water. The foot-pressure sensors are not built; `demo_data/foot_position` is invented data.
