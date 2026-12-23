@@ -60,6 +60,7 @@ CV_TRY, CV_WATCH = 0.20, 0.30
 TREND_PCT = 20.0
 YAW_GAP_RATIO = 0.88
 CYCLE_OFF_PCT = 25.0
+LATE_DECEL_EXTRA_G, LATE_DECEL_MIN_G = 0.10, 0.10   # Vapor rule: slowing before the ball vs own median (placeholder)
 
 # ---------------------------------------------------------------------------
 # Ski profiles: the rules read this table; they do not hard-code ski text.
@@ -145,6 +146,7 @@ SKI_PROFILES: dict[str, dict] = {
         "edge_text": "This ski should roll early and onto a high edge. A low or slow edge means you may not be moving across and forward. Roll early and decisively off the second wake.",
         "asym_text": "Older Vapors were weaker on the offside. If the offside is the weaker side, drive forward and arc in early on that side.",
         "pre_note": "This ski carries speed with little input, so use the pre-turn to bleed speed before the ball.",
+        "late_decel_text": "This ski carries speed, so slow down early and smoothly in the pre-turn rather than braking hard just before the ball. Let the ski arc out wide and use the width to control speed.",
         "focus": [
             "Early, fast roll onto the edge is normal on this ski.",
             "Control speed before the ball: the ski carries speed, so a late hard slow-down is a risk.",
@@ -297,7 +299,8 @@ def advise(turns, context: dict | None = None) -> AdviceReport:
 
     refs = {n: _Ref(df, n) for n in (
         "turn_angle_abs_deg", "turn_duration_s", "pre_turn_duration_s", "peak_heading_rate_dps",
-        "peak_nose_pitch_deg", "peak_edge_deg", "mean_edge_deg", "yaw_only_angle_deg", "width_at_buoy_m")}
+        "peak_nose_pitch_deg", "peak_edge_deg", "mean_edge_deg", "yaw_only_angle_deg", "width_at_buoy_m",
+        "pre_turn_decel_g")}
     # fall back to |turn_angle_deg| when the absolute column is missing
     if np.all(np.isnan(refs["turn_angle_abs_deg"].v)) and "turn_angle_deg" in df.columns:
         df = df.copy()
@@ -424,6 +427,18 @@ def advise(turns, context: dict | None = None) -> AdviceReport:
 
         # --- Rules 5-6 need a mounting calibration ---
         if calibrated:
+            # Vapor rule: slowing down late, just before the turn starts (pre_turn_decel_g, + = slowing)
+            dec = _f(row.get("pre_turn_decel_g"))
+            ref_dec = refs["pre_turn_decel_g"].for_side(d)
+            if (rep.ski_key == "radar_vapor_pro" and _ok(dec, ref_dec) and dec > ref_dec + LATE_DECEL_EXTRA_G
+                    and dec > LATE_DECEL_MIN_G):
+                add(CAT_TIMING, "try",
+                    f"Slowing down late before the ball: {dec:.2f} g of braking in the last 0.3 s before the turn, "
+                    f"{dec - ref_dec:.2f} g more than your typical {ref_dec:.2f} g.",
+                    "The Vapor carries speed, so a hard slow-down right at the ball can unsettle the turn.",
+                    prof["late_decel_text"],
+                    prof["basis"] + " | acceleration along the travel direction is an estimate; compared with your own median: hypothesis",
+                    "late_decel", (dec - ref_dec) * 3)
             pitch = _f(row.get("peak_nose_pitch_deg"))
             ref_p = refs["peak_nose_pitch_deg"].for_side(d)
             if _ok(pitch, ref_p) and pitch > ref_p + NOSE_UP_EXTRA_DEG and pitch > NOSE_UP_MIN_DEG:

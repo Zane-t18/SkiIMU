@@ -14,12 +14,15 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import course as co
 import motion3d as m3
 import ski_core as sc
+import ski_models as sm
 import ski_plots as sp
-from ui_common import (HERE, TOKENS, add_turn_bands, apply_template, cached_recording, data_root, fmt_angle,
-                       is_demo, list_recordings, mount_path, number_tiles, present, present_caption, show_df,
-                       show_fig)
+import turn_advice as ta
+from ui_common import (HERE, TOKENS, add_turn_bands, apply_template, cached_recording, chip_row, data_root, fmt_angle,
+                       is_demo, list_recordings, mount_path, note_box, number_tiles, page_header, present,
+                       present_caption, section_title, show_df, show_fig)
 
 ROOT = data_root()
 MOUNT_PATH = mount_path()
@@ -77,7 +80,21 @@ def _water_disc(z=-0.08, r=1.0, n=72):
                      showlegend=False, name="water plane", flatshading=True, lighting=dict(ambient=1, diffuse=0))
 
 
-def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float):
+def _ski_traces(ski_name: str):
+    """[(vertices, (i, j, k), Mesh3d keyword arguments)] for the chosen ski. 'Simple board' keeps the original look
+    (blue deck, orange nose patch); the real skis use ski_models (one mesh per part: body, fin, bindings)."""
+    model = sm.ski_by_name(ski_name)
+    if model.key == "simple":
+        V, ijk, fcol = _ski_mesh()
+        return [(V, ijk, dict(facecolor=fcol, flatshading=True, lighting=dict(ambient=0.75, diffuse=0.45, specular=0.1),
+                              name="ski", hoverinfo="skip", showlegend=False))]
+    out = []
+    for part, (V, F) in sm.ski_parts(model).items():
+        out.append((V, (F[:, 0].tolist(), F[:, 1].tolist(), F[:, 2].tolist()), sm.ski_part_trace_kwargs(model, part)))
+    return out
+
+
+def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float, ski_name: str = "Simple board"):
     """Plotly figure: the ski at the centre of a translucent water plane, with the path of its nose direction on
     a unit sphere (a smooth line coloured by time), and Plotly frames (play/pause + time slider).
     Returns (fig, n_frames)."""
@@ -89,18 +106,14 @@ def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float):
     R = m3.rotation_matrices(w[["qw", "qx", "qy", "qz"]].to_numpy(float))
     nose = R[:, :, 0]                                  # world direction of the ski's nose = first column
     tt = w["t_s"].to_numpy(float)
-    V, (fi_, fj_, fk_), fcol = _ski_mesh()
+    parts = _ski_traces(ski_name)
     idx = np.arange(0, len(w), stride)
     if idx[-1] != len(w) - 1:
         idx = np.append(idx, len(w) - 1)
 
-    def pose(j):
-        return V @ R[j].T
-
-    b0 = pose(idx[0])
-    ski = go.Mesh3d(x=b0[:, 0], y=b0[:, 1], z=b0[:, 2], i=fi_, j=fj_, k=fk_, facecolor=fcol, flatshading=True,
-                    lighting=dict(ambient=0.75, diffuse=0.45, specular=0.1), name="ski", hoverinfo="skip",
-                    showlegend=False)
+    b0 = [V @ R[idx[0]].T for V, _ijk, _kw in parts]
+    skis = [go.Mesh3d(x=b[:, 0], y=b[:, 1], z=b[:, 2], i=ijk[0], j=ijk[1], k=ijk[2], **kw)
+            for b, (_V, ijk, kw) in zip(b0, parts)]
     ray = go.Scatter3d(x=[0, nose[idx[0], 0]], y=[0, nose[idx[0], 1]], z=[0, nose[idx[0], 2]], mode="lines",
                        line=dict(color=ORANGE, width=4), hoverinfo="skip", showlegend=False, name="nose direction")
     dot = go.Scatter3d(x=[nose[idx[0], 0]], y=[nose[idx[0], 1]], z=[nose[idx[0], 2]], mode="markers",
@@ -120,15 +133,17 @@ def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float):
     labels = go.Scatter3d(x=[1.28, 0, 0], y=[0, 1.25, 0], z=[0, 0, 1.25], mode="text", hoverinfo="skip",
                           text=["start heading", "left", "up"], textfont=dict(size=12, color=TOKENS["text2"]),
                           showlegend=False, name="axis labels")
-    fig = go.Figure([_water_disc(), horizon, axes, labels, path, ski, ray, dot])
-    dyn = [5, 6, 7]
+    fig = go.Figure([_water_disc(), horizon, axes, labels, path, *skis, ray, dot])
+    dyn = list(range(5, 5 + len(skis) + 2))
     frames, steps = [], []
     for fi, ji in enumerate(idx):
-        b = pose(ji)
-        frames.append(go.Frame(name=str(fi), traces=dyn, data=[
-            go.Mesh3d(x=b[:, 0], y=b[:, 1], z=b[:, 2]),
-            go.Scatter3d(x=[0, nose[ji, 0]], y=[0, nose[ji, 1]], z=[0, nose[ji, 2]]),
-            go.Scatter3d(x=[nose[ji, 0]], y=[nose[ji, 1]], z=[nose[ji, 2]])]))
+        data = []
+        for V, _ijk, _kw in parts:
+            b = V @ R[ji].T
+            data.append(go.Mesh3d(x=b[:, 0], y=b[:, 1], z=b[:, 2]))
+        data.append(go.Scatter3d(x=[0, nose[ji, 0]], y=[0, nose[ji, 1]], z=[0, nose[ji, 2]]))
+        data.append(go.Scatter3d(x=[nose[ji, 0]], y=[nose[ji, 1]], z=[nose[ji, 2]]))
+        frames.append(go.Frame(name=str(fi), traces=dyn, data=data))
         steps.append(dict(method="animate", label=f"{tt[ji] - tt[0]:.2f}",
                           args=[[str(fi)], dict(mode="immediate", frame=dict(duration=0, redraw=True),
                                                 transition=dict(duration=0))]))
@@ -201,15 +216,6 @@ def _path_figs(path):
 
 
 # ------------------------------------------------------------------ small HTML pieces
-def _chip(level: str, text: str) -> str:
-    dot, bg, fg = {"OK": (TOKENS["ok"], "#E6F4EC", TOKENS["ok"]),
-                   "WARN": (TOKENS["warn"], TOKENS["warn_bg"], TOKENS["warn_text"]),
-                   "INFO": (TOKENS["left"], TOKENS["left_band"], "#123F82")}[level]
-    t = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return (f'<span class="ski-chip" style="background:{bg};color:{fg};border-color:{dot}">'
-            f'<span class="ski-dot" style="background:{dot}"></span>{t}</span>')
-
-
 def _card(title: str, rows, note: str | None = None) -> str:
     """The 'turn card': a title and label/value rows (monospace numbers)."""
     r = "".join(f'<div style="display:flex;justify-content:space-between;gap:12px;padding:9px 0;'
@@ -229,6 +235,342 @@ def _f(x, dp=0, sign=False):
     if np.isnan(x):
         return "—"
     return f"{x:+,.{dp}f}" if sign else f"{x:,.{dp}f}"
+
+
+# ------------------------------------------------------------------ turn / buoy charts
+PRE_C, TURN_C, EXIT_C = "#7FA8E0", ORANGE, "#7DB59C"        # phase colours: pre-turn / true turn / exit
+PHASES = (("pre-turn", PRE_C), ("true turn", TURN_C), ("exit", EXIT_C))
+ADVICE_SKI_KEY = {"simple": "simple", "neo3": "d3_neo3", "ion4": "d3_ion4", "vapor2027": "radar_vapor_pro"}
+
+
+def _phase_windows(r):
+    return ((r["t_cycle_start_s"], r["t_turn_start_s"]), (r["t_turn_start_s"], r["t_turn_end_s"]),
+            (r["t_turn_end_s"], r["t_cycle_end_s"]))
+
+
+def _buoy_rate_chart(motion, r):
+    """Heading rate (black) and yaw rate (thin) over one buoy's cycle, the three phases shaded, the knee marked."""
+    c0, c1 = float(r["t_cycle_start_s"]), float(r["t_cycle_end_s"])
+    pad = 0.25
+    m = motion[(motion["t_s"] >= c0 - pad) & (motion["t_s"] <= c1 + pad)]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=m["t_s"], y=m["heading_rate_dps"], name="world heading rate", mode="lines",
+                             line=dict(color=TOKENS["signal"], width=2.2), hovertemplate="%{y:.0f}"))
+    fig.add_trace(go.Scatter(x=m["t_s"], y=m["yaw_rate_body_dps"], name="ski-frame yaw rate", mode="lines",
+                             line=dict(color=TOKENS["right"], width=1), hovertemplate="%{y:.0f}"))
+    apply_template(fig, height=290, y_title="rate (°/s)")
+    sp._legend_below(fig)
+    for (a, b), (name, col) in zip(_phase_windows(r), PHASES):
+        if np.isfinite(a) and np.isfinite(b) and b > a:
+            fig.add_vrect(x0=a, x1=b, fillcolor=col, opacity=0.16, line_width=0, layer="below")
+            fig.add_annotation(x=(a + b) / 2, y=1.0, yref="paper", yanchor="bottom", text=name, showarrow=False,
+                               font=dict(size=11, color=TOKENS["text2"]))
+    fig.add_vline(x=float(r["t_turn_start_s"]), line=dict(color=TURN_C, width=2, dash="dot"))
+    fig.add_annotation(x=float(r["t_turn_start_s"]), y=0.02, yref="paper", yanchor="bottom", xanchor="left",
+                       text=" knee: the turn starts", showarrow=False, font=dict(size=11, color=TURN_C))
+    fig.update_xaxes(range=[c0 - pad, c1 + pad])
+    fig.update_layout(margin=dict(b=96))
+    return fig
+
+
+def _buoy_edge_chart(motion, r):
+    c0, c1 = float(r["t_cycle_start_s"]), float(r["t_cycle_end_s"])
+    m = motion[(motion["t_s"] >= c0 - 0.25) & (motion["t_s"] <= c1 + 0.25)]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=m["t_s"], y=m["edge_deg"], name="edge angle (+ = right edge down)", mode="lines",
+                             line=dict(color=TOKENS["left"], width=2), hovertemplate="%{y:.0f}"))
+    fig.add_trace(go.Scatter(x=m["t_s"], y=m["nose_pitch_deg"], name="nose pitch (+ = nose up)", mode="lines",
+                             line=dict(color=TOKENS["muted"], width=1.5, dash="dot"), hovertemplate="%{y:.0f}"))
+    apply_template(fig, height=250, y_title="angle (°)")
+    sp._legend_below(fig)
+    fig.add_vline(x=float(r["t_turn_start_s"]), line=dict(color=TURN_C, width=2, dash="dot"))
+    fig.update_xaxes(range=[c0 - 0.25, c1 + 0.25])
+    fig.update_layout(margin=dict(b=96))
+    return fig
+
+
+def _compare_chart(motion, phases, labels, sel):
+    """Every turn's heading rate aligned at its knee (t = 0). Rotation in the turn's own direction is drawn upward,
+    so left and right turns can be compared shape for shape."""
+    fig = go.Figure()
+    order = [i for i in range(len(phases)) if labels[i] != sel] + [i for i in range(len(phases)) if labels[i] == sel]
+    for i in order:
+        r = phases.iloc[i]
+        c0, c1, kn = float(r["t_cycle_start_s"]), float(r["t_cycle_end_s"]), float(r["t_turn_start_s"])
+        m = motion[(motion["t_s"] >= c0) & (motion["t_s"] <= c1)]
+        left = r["direction"] == "left"
+        sg = 1.0 if left else -1.0
+        on = labels[i] == sel
+        fig.add_trace(go.Scatter(
+            x=m["t_s"] - kn, y=m["heading_rate_dps"] * sg, mode="lines", name=f"{labels[i]} ({r['direction']})",
+            line=dict(color=TOKENS["left"] if left else TOKENS["right"], width=4 if on else 1.4),
+            opacity=1.0 if (on or sel == "All") else 0.45, hovertemplate=f"{labels[i]}: " + "%{y:.0f} °/s"))
+    apply_template(fig, height=340, y_title="rotation rate in the turn direction (°/s)",
+                   x_title="time from the turn start / knee (s)")
+    fig.update_layout(hovermode="closest", showlegend=True)
+    sp._legend_below(fig)
+    fig.add_vline(x=0, line=dict(color=TOKENS["zero"], width=1.5, dash="dot"))
+    fig.update_layout(margin=dict(b=120))
+    return fig
+
+
+def _course_map(path, bdf, phases, labels, sel, zoom):
+    """Top view of the course, to scale (1 m = 1 m on both axes), with the ESTIMATED skier path coloured by phase."""
+    fig = go.Figure()
+    px, pt = path["x_m"].to_numpy(float), path["t_s"].to_numpy(float)
+    py = path["y_m"].to_numpy(float)
+    X0, X1 = -60.0, co.GATE_TO_GATE_M + 60.0
+    fig.add_trace(go.Scatter(x=[X0, X1], y=[0, 0], mode="lines", line=dict(color=TOKENS["zero"], width=1.5, dash="dash"),
+                             hoverinfo="skip", name="centre line"))
+    ys = co.SKIER_BUOY_OFFSET_M
+    gx = [0, 0, co.GATE_TO_GATE_M, co.GATE_TO_GATE_M]
+    fig.add_trace(go.Scatter(x=gx, y=[co.GATE_BUOY_OFFSET_M, -co.GATE_BUOY_OFFSET_M] * 2, mode="markers",
+                             marker=dict(size=7, color=TOKENS["ok"], symbol="diamond"), name="entry / exit gates",
+                             hovertemplate="gate buoy<extra></extra>"))
+    fig.add_trace(go.Scatter(x=gx, y=[co.GUIDE_BUOY_OFFSET_M, -co.GUIDE_BUOY_OFFSET_M] * 2, mode="markers",
+                             marker=dict(size=4, color=TOKENS["muted"]), name="boat guides",
+                             hovertemplate="boat guide<extra></extra>", visible="legendonly"))
+    pg = co.PRE_GATE_DISTANCE_M
+    fig.add_trace(go.Scatter(x=[-pg, -pg, co.GATE_TO_GATE_M + pg, co.GATE_TO_GATE_M + pg],
+                             y=[co.GATE_BUOY_OFFSET_M, -co.GATE_BUOY_OFFSET_M] * 2, mode="markers",
+                             marker=dict(size=7, color="rgba(0,0,0,0)", line=dict(color=TOKENS["muted"], width=1)),
+                             name="pre-gates", hovertemplate="pre-gate<extra></extra>", visible="legendonly"))
+    bx = co.BUOY_X_M
+    sel_n = int(sel) if str(sel).isdigit() else None
+    for j in range(6):
+        on = sel_n == j + 1
+        yb = ys if j % 2 == 0 else -ys
+        fig.add_trace(go.Scatter(x=[bx[j]], y=[yb], mode="markers+text", text=[str(j + 1)], textposition="middle center",
+                                 textfont=dict(size=11 if on else 10, color="#FFFFFF"),
+                                 marker=dict(size=22 if on else 17, color="#C0392B" if on else "#E07B6F",
+                                             line=dict(color="#FFFFFF", width=1.5)),
+                                 name="skier buoys", legendgroup="buoys", showlegend=(j == 0),
+                                 hovertemplate=f"buoy {j + 1}: {bx[j]:.0f} m along, {ys} m from the centre line<extra></extra>"))
+    fig.add_trace(go.Scatter(x=px, y=py, mode="lines", line=dict(color="#CBD2DC", width=1.2), hoverinfo="skip",
+                             name="estimated path (between turns)"))
+    shown = set()
+    for i in range(len(phases)):
+        r = phases.iloc[i]
+        faded = sel != "All" and labels[i] != sel
+        for (a, b), (name, col) in zip(_phase_windows(r), PHASES):
+            m = (pt >= a) & (pt <= b)
+            if m.sum() < 2:
+                continue
+            first = name not in shown and not faded
+            if first:
+                shown.add(name)
+            fig.add_trace(go.Scatter(x=px[m], y=py[m], mode="lines", line=dict(color=col, width=2.2 if faded else 4),
+                                     opacity=0.3 if faded else 1.0, name=name, legendgroup=name, showlegend=first,
+                                     hovertemplate=f"{labels[i]} {name}<br>x %{{x:.1f}} m, y %{{y:.1f}} m<extra></extra>"))
+        kn = float(r["t_turn_start_s"])
+        if pt[0] <= kn <= pt[-1]:
+            knee_leg = not faded and "knee" not in shown
+            if knee_leg:
+                shown.add("knee")
+            fig.add_trace(go.Scatter(x=[float(np.interp(kn, pt, px))], y=[float(np.interp(kn, pt, py))], mode="markers",
+                                     marker=dict(size=7 if faded else 11, color="#FFFFFF", symbol="diamond",
+                                                 line=dict(color=TURN_C, width=2)), opacity=0.4 if faded else 1.0,
+                                     name="knee (turn starts)", legendgroup="knee", showlegend=knee_leg,
+                                     hovertemplate=f"{labels[i]}: the turn starts here<extra></extra>"))
+    for b in bdf.itertuples():
+        if not str(b.buoy).isdigit() or not np.isfinite(b.width_at_buoy_m):
+            continue
+        on = sel in ("All", str(b.buoy))
+        yy = float(np.interp(b.t_s, pt, py))
+        fig.add_trace(go.Scatter(x=[float(np.interp(b.t_s, pt, px))], y=[yy], mode="text", text=[f"{b.width_at_buoy_m:.1f} m"],
+                                 textposition="top center" if yy > 0 else "bottom center",
+                                 textfont=dict(size=11, color=TOKENS["text2"] if on else "#B7BFCB"), hoverinfo="skip",
+                                 showlegend=False))
+    ok = np.isfinite(px)
+    if zoom and sel != "All" and sel in labels:
+        k = labels.index(sel)
+        xc = (bx[sel_n - 1] if sel_n else 0.0 if sel == "Gate" else co.GATE_TO_GATE_M if sel == "Exit"
+              else float(np.interp(float(phases.iloc[k]["t_peak_s"]), pt, px)))
+        xr = [xc - 45, xc + 45]
+    else:
+        xr = [max(X0, float(px[ok].min()) - 8) if ok.any() else X0, min(X1, float(px[ok].max()) + 8) if ok.any() else X1]
+    apply_template(fig, height=420 if (zoom and sel != "All") else 270, y_title="sideways, + = left (m)",
+                   x_title="along the course (m), 0 = entrance gate")
+    fig.update_layout(hovermode="closest", showlegend=True)
+    sp._legend_below(fig)
+    fig.update_xaxes(range=xr, constrain="domain")
+    fig.update_yaxes(range=[-17, 17], scaleanchor="x", scaleratio=1, constrain="domain")
+    fig.update_layout(margin=dict(b=96))
+    return fig
+
+
+# ------------------------------------------------------------------ pass settings (saved per recording)
+def _pass_defaults(meta: dict) -> dict:
+    spd = 58
+    try:
+        v = float(meta.get("boat_speed_kph"))
+        spd = min(co.STANDARD_SPEEDS_KMH, key=lambda k: abs(k - v))
+    except (TypeError, ValueError):
+        pass
+    rope = "15 off"
+    try:
+        v = float(meta.get("rope_length_m"))
+        rope = min(co.ROPE_LENGTHS_M, key=lambda k: abs(co.ROPE_LENGTHS_M[k] - v))
+    except (TypeError, ValueError):
+        pass
+    return {"ski": sm.ski_choices()[0], "speed_kmh": spd, "rope": rope, "buoy1_turn": "Auto"}
+
+
+def _pass_changed():
+    """on_change of the four pass settings: keep them in the session, and (own data only) in annotations/."""
+    ss = st.session_state
+    stem = ss.get("_m3d_pass_stem")
+    if not stem:
+        return
+    d = {"ski": ss.get("m3d_ski"), "speed_kmh": ss.get("m3d_speed"), "rope": ss.get("m3d_rope"),
+         "buoy1_turn": ss.get("m3d_b1")}
+    ss.setdefault("_m3d_pass_store", {})[stem] = d
+    f = ss.get("_m3d_pass_file")
+    if f:
+        try:
+            Path(f).parent.mkdir(parents=True, exist_ok=True)
+            Path(f).write_text(json.dumps(d, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def _pass_load(stem, meta, persist_file):
+    d = _pass_defaults(meta)
+    saved = st.session_state.get("_m3d_pass_store", {}).get(stem)
+    if saved is None and persist_file and Path(persist_file).exists():
+        try:
+            saved = json.loads(Path(persist_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = None
+    if isinstance(saved, dict):
+        d.update({k: v for k, v in saved.items() if k in d and v is not None})
+    if d["ski"] not in sm.ski_choices():
+        d["ski"] = sm.ski_choices()[0]
+    if d["speed_kmh"] not in co.STANDARD_SPEEDS_KMH:
+        d["speed_kmh"] = 58
+    if d["rope"] not in co.ROPE_LENGTHS_M:
+        d["rope"] = "15 off"
+    return d
+
+
+def _meta_for(path) -> dict:
+    try:
+        f = Path(path).with_name(Path(path).stem + ".meta.json")
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _on_water(path, meta) -> bool | None:
+    """True for the SYNTHETIC course pass or when the meta file says so; False for bench / other demo files; else None."""
+    if path is not None and "course_pass" in str(path).lower():
+        return True
+    if is_demo():
+        return False
+    if isinstance(meta.get("on_water"), bool):
+        return meta["on_water"]
+    lg = meta.get("logger")
+    if isinstance(lg, dict) and "port" in lg:           # written by the Uno bench logger
+        return False
+    txt = " ".join(str(meta.get(k, "")) for k in ("conditions", "notes", "technique_focus", "location")).lower()
+    if any(w in txt for w in ("on-water", "on water", "onwater", "slalom course")):
+        return True
+    return None
+
+
+def _recordings():
+    files = list(list_recordings(ROOT))
+    if is_demo():                                         # the SYNTHETIC course pass lives in a sub-folder
+        files += [p for p in sorted((ROOT / "course_pass").glob("*.csv"))
+                  if "truth" not in p.name.lower() and p not in files]
+    return files
+
+
+# ------------------------------------------------------------------ advice display
+def _esc(x) -> str:
+    return str(x).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _advice_card(it, label=None) -> str:
+    dot, bg, fg = {"good": (TOKENS["ok"], TOKENS["ok_bg"], TOKENS["ok"]),
+                   "try": (TOKENS["left"], TOKENS["left_band"], TOKENS["left_text"]),
+                   "watch": (TOKENS["warn"], TOKENS["warn_bg"], TOKENS["warn_text"])}[it.level]
+    where = f' <span style="color:{TOKENS["muted"]};font-size:13px">· {_esc(label)}</span>' if label else ""
+    return (f'<div style="background:{TOKENS["surface"]};border:1px solid {TOKENS["border"]};border-left:5px solid {dot};'
+            f'border-radius:10px;padding:12px 14px;margin-bottom:10px">'
+            f'<span class="ski-chip" style="background:{bg};color:{fg};border-color:{dot};margin:0 6px 6px 0">'
+            f'<span class="ski-dot" style="background:{dot}"></span>{it.level}</span>'
+            f'<span style="color:{TOKENS["muted"]};font-size:13px">{_esc(it.category)}</span>{where}'
+            f'<div style="font-weight:600;margin:4px 0">{_esc(it.observation)}</div>'
+            f'<div style="color:{TOKENS["text2"]};font-size:14px;margin-bottom:4px">{_esc(it.why)}</div>'
+            f'<div style="font-size:14px;margin-bottom:6px"><b>Try:</b> {_esc(it.suggestion)}</div>'
+            f'<div style="color:{TOKENS["muted"]};font-size:12px">Basis: {_esc(it.basis)}</div></div>')
+
+
+def _truth_value(truth, row):
+    """SYNTHETIC truth for one turn (absolute degrees) or NaN. Course pass: the true-turn heading change;
+    demo run A/B: the designed whole-turn yaw change."""
+    if not truth:
+        return np.nan
+    tp = float(row["t_peak_s"])
+    if "true_turn_heading_change_deg" in truth[0]:
+        best = min(truth, key=lambda x: abs(x["t_peak_s"] - tp))
+        return abs(best["true_turn_heading_change_deg"]) if abs(best["t_peak_s"] - tp) < 0.5 else np.nan
+    best = min(truth, key=lambda x: abs(x["center_s"] - tp))
+    return abs(best["net_yaw_deg"]) if abs(best["center_s"] - tp) < 1.0 else np.nan
+
+
+def _buoy_tiles(r, calibrated, truth):
+    wb = r.get("width_at_buoy_m", np.nan)
+    tiles = [("Turn angle (°)", fmt_angle(r["turn_angle_abs_deg"]), r["direction"] + " turn",
+              "How far the ski turns from the knee to the end of the fast rotation."),
+             ("Pre-turn", f"{r['pre_turn_duration_s']:.2f} s", f"{abs(r['pre_turn_angle_deg']):.0f}° of heading",
+              "The gentle arc in toward the buoy before you sink."),
+             ("Peak rotation (°/s)", fmt_angle(abs(r["peak_heading_rate_dps"])), None, "How fast the ski swings round."),
+             ("Peak edge (°)", fmt_angle(abs(r["peak_edge_deg"])), None if calibrated else "not calibrated",
+              "How far the ski is rolled over.")]
+    tv = _truth_value(truth, r)
+    if np.isfinite(tv):
+        tiles.insert(1, ("SYNTHETIC truth (°)", fmt_angle(tv), None, "The designed value."))
+    if pd.notna(wb):
+        tiles.append(("Width at buoy (m)", f"{float(wb):.1f}", "estimate", "Sideways distance from the centre line at the buoy."))
+    number_tiles(tiles)
+
+
+def _advice(phases, ski_name, speed, rope_m, calibrated, synth, on_water):
+    key = ADVICE_SKI_KEY.get(sm.ski_by_name(ski_name).key, "simple")
+    ctx = dict(ski=key, speed_kmh=float(speed), rope_m=float(rope_m), mounting_calibrated=bool(calibrated),
+               is_synthetic=bool(synth), on_water=on_water, onside=None)
+    return ta.advise(phases, ctx)
+
+
+def _advice_tab(phases, labels, ski_name, speed, rope_m, calibrated, synth, on_water):
+    report = _advice(phases, ski_name, speed, rope_m, calibrated, synth, on_water)
+    for c in report.caveats:
+        st.markdown(f'<div class="ski-note" style="background:{TOKENS["warn_bg"]};border-color:{TOKENS["warn"]};'
+                    f'color:{TOKENS["warn_text"]};margin-bottom:6px">{_esc(c)}</div>', unsafe_allow_html=True)
+    if on_water is None:
+        st.caption("Not known whether this was on the water; buoy advice needs an on-water pass.")
+    if not report.items:
+        return
+
+    def where(it):
+        return labels[it.turn_index] if it.turn_index is not None and it.turn_index < len(labels) else None
+
+    section_title("Top 3 things to look at", f"Ski: {report.ski_name}")
+    st.markdown("".join(_advice_card(it, where(it)) for it in ta.top_items(report, 3)), unsafe_allow_html=True)
+    section_title("All items, by buoy")
+    groups: dict = {}
+    for it in report.items:
+        groups.setdefault(where(it) or "Whole pass", []).append(it)
+    for k in ["Whole pass"] + list(labels):
+        its = groups.get(k)
+        if not its:
+            continue
+        worst = max(its, key=lambda x: ta.LEVEL_RANK.get(x.level, 0)).level
+        name = k if (k == "Whole pass" or not k.isdigit()) else f"Buoy {k}"
+        with st.expander(f"{name} · {len(its)} item{'s' if len(its) != 1 else ''} · worst: {worst}"):
+            st.markdown("".join(_advice_card(it) for it in its), unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ page
@@ -252,18 +594,22 @@ def _truth_for(path_for_meta: Path, rec) -> list | None:
         return None
 
 
+SEED_OPTS = ["True heading rate (recommended)", "Yaw rate (Analyze settings)"]
+
+
 def page_motion3d():
     ss = st.session_state
     D = _analyze_defaults()
-    st.subheader("3D motion")
-    st.caption("How the ski tilts and points in 3D — an estimate from the gyro and accelerometer")
+    page_header("3D motion", "How the ski tilts, points and turns at each buoy: an estimate from the gyro and "
+                "accelerometer.", icon="3d_rotation")
+    chip_slot = st.container()
 
-    # ---- recording (same as Analyze)
+    # ---- recording (same as Analyze) + how to find the turns
     R, minfo = sc.load_mounting(MOUNT_PATH)
-    files = list_recordings(ROOT)
+    files = _recordings()
     up = ss.get("uploaded_csv")
     path_for_meta, label, rec = None, None, None
-    c_rec, c_win = st.columns([3, 2])
+    c_rec, c_win, c_seed = st.columns([3, 2, 3])
     if up is None:
         if not files:
             st.info(f"No .csv recordings found in {ROOT}/raw. Record one, or switch the sidebar to the "
@@ -274,7 +620,8 @@ def page_motion3d():
         cur = want if want in names else names[0]
         with c_rec:
             pick = st.selectbox("Recording", names, index=names.index(cur), key="m3d_rec")
-        ss["selected_recording"] = pick
+        if pick in [p.name for p in list_recordings(ROOT)]:
+            ss["selected_recording"] = pick
         path_for_meta = next(p for p in files if p.name == pick)
         label = pick
     else:
@@ -312,38 +659,27 @@ def page_motion3d():
                                 min_duration_s=float(_setting("an_mindur", D)), merge_gap_s=float(_setting("an_merge", D)),
                                 min_net_deg=float(_setting("an_minnet", D)))
     manual = not str(_setting("an_mode", D)).startswith("Automatic")
+    with c_seed:
+        seed_pick = st.selectbox("Find turns from", SEED_OPTS, key="m3d_seed", disabled=manual,
+                                 help="The true heading rate sees the whole turn even when the ski is on a steep edge; "
+                                      "the yaw rate (what Analyze uses) under-reads on edge and can miss turns.")
     try:
         df, sid, _notes = sc.select_session(rec, sid_sel)
         tl = sc.process_session(df, rec.sessions.get(sid, {}), cfg)
     except sc.RecordingError as e:
         st.error(f"Cannot analyze this recording: {e}")
         return
+    motion = m3.motion_from_timeline(tl)
     if manual:
         ann = sc.load_annotations(ROOT, path_for_meta) if up is None else pd.DataFrame(columns=["start_s", "end_s", "label"])
         ann = ann.dropna(subset=["start_s", "end_s"]) if len(ann) else ann
         events = sc.sign_manual_events(tl, sc.manual_events_to_table(ann), params.channel)
+    elif seed_pick == SEED_OPTS[0]:
+        events = m3.heading_turn_events(motion, params, float(_setting("an_smooth", D)))
     else:
         events = sc.detect_turns(tl, params)
-    motion = m3.motion_from_timeline(tl)
 
-    # ---- chips (one row)
-    chips = []
-    if is_demo() or any("DEMO_DATA" in m for m in rec.messages):
-        chips.append(_chip("WARN", "SYNTHETIC — demo data, not measured"))
-    if demo_mount:
-        chips.append(_chip("OK", "Mounting: from DEMO_mount_cal.csv (SYNTHETIC)"))
-    elif use_R is None:
-        chips.append(_chip("WARN", "Mounting: axes uncalibrated (Calibrate page)"))
-    else:
-        chips.append(_chip("OK", "Mounting: calibrated"))
-    chips.append(_chip("INFO", "Estimate"))
-    st.markdown("".join(chips), unsafe_allow_html=True)
-    if use_R is None and not demo_mount:
-        st.caption("Angles are only right if the board sits with its X axis forward, Y to the skier's left and Z up.")
-    if manual:
-        st.caption("Manual-events mode: using the SAVED hand-marked turns (unsaved edits on Analyze are not seen here).")
-
-    # ---- window selector
+    # ---- window selector (the whole recording, or one detected turn)
     tid = {}
     for r in events.itertuples():
         tag = "L" if r.direction == "left" else "R" if r.direction == "right" else ""
@@ -354,157 +690,344 @@ def page_motion3d():
         ss["m3d_win"] = opts[0]
     with c_win:
         win_choice = st.selectbox("Window", opts, key="m3d_win",
-                                  help="Whole recording, or one detected turn (same turn numbers as on Analyze).")
+                                  help="Whole recording, or one detected turn (same turn numbers as on Analyze). "
+                                       "Used by the 3D view when no buoy is picked below.")
     sel = tid.get(win_choice)
     if sel is not None:
-        ctx = 0.75
-        w0, w1 = max(t_all[0], float(sel.t_start_s) - ctx), min(t_all[1], float(sel.t_end_s) + ctx)
+        w0, w1 = max(t_all[0], float(sel.t_start_s) - 0.75), min(t_all[1], float(sel.t_end_s) + 0.75)
     else:
         w0, w1 = t_all
     xrange = (w0, w1) if sel is not None else None
 
+    # ---- turn phases, buoy labels, pass settings
+    phases = m3.turn_phases(motion, events)
+    if len(phases):
+        phases = phases.sort_values("t_peak_s").reset_index(drop=True)
+        phases = phases[~(phases["t_peak_s"].diff().abs() < 0.3)].reset_index(drop=True)   # two seeds on one rotation
+    meta = _meta_for(path_for_meta) if up is None else {}
+    on_water = _on_water(path_for_meta if up is None else None, meta)
+    stem = Path(label).stem
+    persist = "" if (up is not None or is_demo()) else str(ROOT / "annotations" / f"{stem}.pass.json")
+    keys = ("m3d_ski", "m3d_speed", "m3d_rope", "m3d_b1")
+    if ss.get("_m3d_pass_stem") != stem or any(k not in ss for k in keys):
+        d0 = _pass_load(stem, meta, persist)
+        ss["_m3d_pass_stem"], ss["_m3d_pass_file"] = stem, persist
+        ss["m3d_ski"], ss["m3d_speed"], ss["m3d_rope"], ss["m3d_b1"] = d0["ski"], d0["speed_kmh"], d0["rope"], d0["buoy1_turn"]
+    b1_opts = ["Auto"] + list(range(1, len(phases) + 1))
+    if ss.get("m3d_b1") not in b1_opts:
+        ss["m3d_b1"] = "Auto"
+    with st.expander("Pass settings: ski, boat speed, rope, which turn is buoy 1", expanded=True):
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            ski_name = st.selectbox("Ski", sm.ski_choices(), key="m3d_ski", on_change=_pass_changed,
+                                    help="Only changes the 3D shape and the ski-specific advice.")
+        with c2:
+            speed = st.selectbox("Boat speed", list(co.STANDARD_SPEEDS_KMH), key="m3d_speed", on_change=_pass_changed,
+                                 format_func=lambda k: f"{k} km/h · {co.STANDARD_SPEEDS_KMH[k]:g} mph")
+        with c3:
+            rope_k = st.selectbox("Rope", list(co.ROPE_LENGTHS_M), key="m3d_rope", on_change=_pass_changed,
+                                  format_func=lambda k: f"{k} · {co.ROPE_LENGTHS_M[k]:g} m")
+        with c4:
+            b1 = st.selectbox("Buoy 1 is turn #", b1_opts, key="m3d_b1", on_change=_pass_changed,
+                              format_func=lambda v: v if v == "Auto" else f"turn {v}",
+                              help="Auto finds the buoys from the turn timing. Pick a number if it guessed wrong.")
+        st.caption("Saved for this recording in annotations/ (your own data)." if persist else
+                   "Kept for this session only (demo data or an uploaded file).")
+    rope_m = co.ROPE_LENGTHS_M[rope_k]
+    if len(phases) and (on_water is not False or b1 != "Auto"):
+        phases = co.assign_buoys(phases, float(speed), None if b1 == "Auto" else int(b1) - 1)
+    else:
+        phases["buoy"] = [""] * len(phases)
+    has_buoys = any(str(b) for b in phases["buoy"])
+    bl = [i for i, b in enumerate(phases["buoy"]) if str(b)]
+    labels = []
+    for i, b in enumerate(phases["buoy"]):
+        if str(b):
+            labels.append(str(b))
+        elif has_buoys and i < bl[0]:
+            labels.append("Before gate" if not labels.count("Before gate") else f"Before gate {i + 1}")
+        elif has_buoys and i > bl[-1]:
+            labels.append("After exit" if not labels.count("After exit") else f"After exit {i + 1}")
+        else:
+            labels.append(f"Turn {i + 1}")
+    path = pd.DataFrame()
+    bdf = pd.DataFrame()
+    if has_buoys:
+        try:
+            path, bdf = co.course_path(motion, phases, float(speed), rope_m)
+        except Exception as e:                      # an estimate must never break the page
+            st.caption(f"Course path could not be estimated ({type(e).__name__}).")
+    if len(phases):
+        phases["pre_turn_decel_g"] = m3.pre_turn_decel_g(motion, phases)
+        phases["width_at_buoy_m"] = np.nan
+        phases["passed_outside"] = ""
+        for b in bdf.itertuples():
+            k = [i for i, x in enumerate(phases["buoy"]) if str(x) == str(b.buoy)]
+            if k:
+                phases.loc[k[0], "width_at_buoy_m"] = b.width_at_buoy_m
+                phases.loc[k[0], "passed_outside"] = b.outside
+
+    # ---- chips
+    chips = []
+    if is_demo() or any("DEMO_DATA" in m for m in rec.messages):
+        chips.append(("WARN", "SYNTHETIC — demo data, not measured"))
+    if demo_mount:
+        chips.append(("OK", "Mounting: from DEMO_mount_cal.csv (SYNTHETIC)"))
+    elif use_R is None:
+        chips.append(("WARN", "Mounting: axes uncalibrated (Calibrate page)"))
+    else:
+        chips.append(("OK", "Mounting: calibrated"))
+    chips.append(("INFO", "Estimate"))
+    if on_water is True:
+        chips.append(("INFO", "On-water pass"))
+    elif on_water is False:
+        chips.append(("INFO", "Bench recording: no buoys"))
+    with chip_slot:
+        chip_row(chips)
+    if use_R is None and not demo_mount:
+        st.caption("Angles are only right if the board sits with its X axis forward, Y to the skier's left and Z up.")
+    if manual:
+        st.caption("Manual-events mode: using the SAVED hand-marked turns (unsaved edits on Analyze are not seen here).")
+
+    # ---- buoy selector
+    sel_opts = ["All"] + labels
+    if ss.get("m3d_buoy") not in sel_opts:
+        ss["m3d_buoy"] = "All"
+    pick_b = "All"
+    if labels:
+        pick_b = st.pills("Buoy" if has_buoys else "Turn", sel_opts, selection_mode="single", key="m3d_buoy",
+                          label_visibility="collapsed")
+    buoy = pick_b or "All"
+    bi = labels.index(buoy) if buoy in labels else None
+    brow = phases.iloc[bi] if bi is not None else None
+
     if not present():
         with st.expander("How to read this page"):
             st.markdown(
+                "- Each buoy turn has **two parts**: the **pre-turn** (the ski rolls onto the new edge and arcs gently "
+                "in toward the buoy) and the **true turn** (you sink down and the ski comes round). The turn is "
+                "measured from the **knee**, where the rotation starts to speed up, not from the edge change.\n"
                 "- The ski's tilt and heading are rebuilt from the **gyroscopes**; the accelerometer only keeps "
                 "\"which way is up\" from drifting.\n"
                 "- A ski on edge turns about the **world vertical**, which the ski-frame yaw rate only partly sees, "
-                "so the page compares the two (*heading change* vs *yaw-only*).\n"
+                "so the page compares the two (*turn angle* vs *yaw-only*).\n"
                 "- **Limits:** orientation is good for seconds up to about a minute; heading is relative to the start "
-                "and drifts slowly (no compass is used); the position sketch is rough and only meaningful inside one "
-                "turn. Everything here is an estimate, not a measurement.\n"
+                "and drifts slowly (no compass is used); the course map and the position sketch are rough. "
+                "Everything here is an estimate, not a measurement.\n"
                 "- 3D view: the ski sits at the centre of a water plane; the coloured line is where its nose pointed "
                 "(dark = early). x = nose direction at the START, z = up. Orientation only, the board does not move.")
 
     table = m3.turn_table(motion, events)
     truth = _truth_for(path_for_meta if up is None else None, rec)
-    if len(table):
-        number_tiles([
-            ("Turns", str(len(table)), None, "How many turns the detector found with the Analyze settings."),
-            ("Mean heading change (°)", fmt_angle(table["heading_change_deg"].abs().mean()), None,
-             "How far the ski really turned about the vertical, on average."),
-            ("Yaw-only would say (°)", fmt_angle(table["yaw_integral_deg"].abs().mean()), None,
-             "What the ski-frame yaw rate alone adds up to; smaller when the ski is on edge."),
-            ("Mean peak edge (°)", fmt_angle(table["peak_edge_deg"].abs().mean()), None,
-             "How far the ski is rolled onto its edge at the deepest point of a turn."),
-        ])
+    synth = bool(is_demo() or any("DEMO_DATA" in m for m in rec.messages))
 
-    # ---- main area: 3D view | turn card
-    left, right = st.columns([3, 1.4], gap="medium")
-    with left:
-        fig3d, nfr = build_3d_figure(motion, w0, w1)
-        if fig3d is None:
-            st.warning("Not enough valid data in this window for a 3D view.")
-        else:
-            show_fig(fig3d)
-            st.caption("Drag to rotate. Line = where the nose pointed (dark = early).")
-            present_caption("Press Play to watch the ski tip onto its edge and swing round.")
-    with right:
-        if len(table) == 0:
-            st.caption("No turns found with the Analyze settings.")
-        elif sel is not None and (table["event_id"] == int(sel.event_id)).any():
-            row = table[table["event_id"] == int(sel.event_id)].iloc[0]
-            hc, yi = float(row["heading_change_deg"]), float(row["yaw_integral_deg"])
-            pct = abs(row["difference_deg"]) / abs(hc) * 100 if abs(hc) > 1e-9 else float("nan")
-            st.markdown(_card(f"Turn {win_choice}", [
-                ("Heading change (°)", _f(hc, 0, True)), ("Yaw-only would say (°)", _f(yi, 0, True)),
-                ("Difference (°)", _f(row["difference_deg"], 0, True)), ("Difference (%)", _f(pct, 0)),
-                ("Peak edge angle (°)", _f(row["peak_edge_deg"], 0, True)),
-                ("Peak heading rate (°/s)", _f(row["peak_heading_rate_dps"], 0, True)),
-                ("Duration (s)", _f(row["t_end_s"] - row["t_start_s"], 2))],
-                "Detected window only; context either side is shown in the 3D view."), unsafe_allow_html=True)
-        else:
-            hcm, yim = table["heading_change_deg"].abs().mean(), table["yaw_integral_deg"].abs().mean()
-            st.markdown(_card("Whole recording", [
-                ("Recording length (s)", _f(t_all[1] - t_all[0], 1)), ("Turns found", str(len(table))),
-                ("Mean heading change (°)", _f(hcm)), ("Mean yaw-only (°)", _f(yim)),
-                ("Mean difference (%)", _f((hcm - yim) / hcm * 100 if hcm > 1e-9 else float("nan"))),
-                ("Mean peak edge (°)", _f(table["peak_edge_deg"].abs().mean())),
-                ("Mean turn duration (s)", _f((table["t_end_s"] - table["t_start_s"]).mean(), 2))],
-                "Pick a turn under Window to see one turn here."), unsafe_allow_html=True)
+    tabs = st.tabs(["Turn by turn", "Course map", "Compare buoys", "Advice", "Charts", "Table"])
 
-    # ---- charts in tabs
-    tabs = st.tabs(["Yaw vs heading rate", "Heading", "Edge angle"])
+    # ================================================================= Turn by turn
     with tabs[0]:
-        show_fig(_lines(motion, [("yaw_rate_body_dps", "ski-frame yaw rate", TOKENS["right"], None),
-                                 ("heading_rate_dps", "world heading rate", TOKENS["signal"], None),
-                                 ("pitch_rate_body_dps", "ski-frame pitch rate", TOKENS["left"], "dot")],
-                        "rate (°/s)", events, window=xrange))
-        st.caption("On edge, the true heading rate (black) is taller than the yaw rate turn detection uses (orange).")
-        present_caption("The black line is how fast the ski really swings round; the orange line is what the "
-                        "ski-frame yaw sensor sees. They differ most when the ski is tipped on edge.")
-    with tabs[1]:
-        show_fig(_lines(motion, [("heading_deg", "world heading (this page)", TOKENS["signal"], None),
-                                 (lambda m: tl.df["yaw_rel_deg"].reindex(m.index), "Analyze yaw_rel estimate", TOKENS["left"], "dot"),
-                                 (_cum_yaw, "integral of ski-frame yaw rate", TOKENS["right"], "dash")],
-                        "heading (°), 0 = start", events, window=xrange))
-        st.caption("The dashed line falls short of the black line whenever the ski is on edge.")
-        present_caption("How far the nose has swung since the start.")
-    with tabs[2]:
-        show_fig(_lines(motion, [("edge_deg", "edge angle", TOKENS["signal"], None)], "edge angle (°)", events,
-                        window=xrange))
-        st.caption("Rolled over relative to the horizontal; positive = right edge down.")
-        present_caption("How far the ski is rolled over; the sign flips from one turn to the next.")
-
-    # ---- per-turn table
-    st.markdown("##### Per-turn comparison")
-    if table.empty:
-        st.caption("No turns found with the Analyze settings.")
-    else:
-        hc = table["heading_change_deg"]
-        t = pd.DataFrame({
-            "Turn": [next((k for k, r in tid.items() if int(r.event_id) == int(i)), str(i)) for i in table["event_id"]],
-            "Heading change (°)": hc,
-            "Yaw-only (°)": table["yaw_integral_deg"],
-            "Difference (%)": (table["difference_deg"].abs() / hc.abs().where(hc.abs() > 1e-9) * 100).clip(0, 100),
-            "Start (s)": table["t_start_s"], "End (s)": table["t_end_s"],
-            "Difference (°)": table["difference_deg"],
-            "Peak heading rate (°/s)": table["peak_heading_rate_dps"],
-            "Peak edge angle (°)": table["peak_edge_deg"],
-            "Max |nose pitch| (°)": table["max_abs_nose_pitch_deg"]})
-        default_cols = ["Turn", "Heading change (°)", "Yaw-only (°)", "Difference (%)"]
-        if truth:
-            ctr = (table["t_start_s"] + table["t_end_s"]) / 2
-            tv = []
-            for c in ctr:
-                best = min(truth, key=lambda x: abs(x["center_s"] - c))
-                tv.append(best["net_yaw_deg"] if abs(best["center_s"] - c) < 1.0 else np.nan)
-            t.insert(2, "SYNTHETIC truth (°)", tv)
-            default_cols.insert(2, "SYNTHETIC truth (°)")
-        show_all = False
-        if not present():
-            show_all = st.toggle("Show all columns", key="m3d_allcols")
-        cfgc = {c: st.column_config.NumberColumn(c, format="%.0f") for c in t.columns if c != "Turn"}
-        cfgc["Difference (%)"] = st.column_config.ProgressColumn(
-            "Difference (%)", min_value=0, max_value=100, format="%.0f%%",
-            help="Share of the real heading change that the ski-frame yaw rate misses.")
-        for c in ("Start (s)", "End (s)"):
-            cfgc[c] = st.column_config.NumberColumn(c, format="%.2f")
-        show_df(t.round(1), hide_index=True, column_config=cfgc,
-                column_order=list(t.columns) if show_all else default_cols)
-        st.caption("Difference = the share of the real turn that the ski-frame yaw rate does not see (about 23 % at 40° on edge)."
-                   + (" SYNTHETIC truth = net heading change written by the demo generator." if truth else ""))
-
-    # ---- rough path for one turn
-    if not present():
-        with st.expander("Rough path sketch (experimental)"):
-            if sel is None:
-                st.caption("Choose a single turn in 'Window' above to see a rough top view and side view.")
+        if len(phases) and brow is None:
+            number_tiles([
+                ("Turns", str(len(phases)), None, "How many turns were found."),
+                ("Mean turn angle (°)", fmt_angle(phases["turn_angle_abs_deg"].mean()), None,
+                 "How far the ski turns about the vertical from the knee to the end of the fast rotation."),
+                ("Yaw-only would say (°)", fmt_angle(phases["yaw_only_angle_deg"].abs().mean()), None,
+                 "What the ski-frame yaw rate alone adds up to; smaller when the ski is on edge."),
+                ("Mean peak edge (°)", fmt_angle(phases["peak_edge_deg"].abs().mean()), None,
+                 "How far the ski is rolled onto its edge at the deepest point of a turn."),
+            ])
+        left, right = st.columns([3, 1.4], gap="medium")
+        with left:
+            if brow is not None:
+                t0b, t1b = float(brow["t_cycle_start_s"]) - 0.1, float(brow["t_cycle_end_s"]) + 0.1
             else:
-                path, info = m3.short_path(motion, float(sel.t_start_s), float(sel.t_end_s))
-                if path.empty:
-                    st.caption("Not enough valid data for a path in this turn.")
+                t0b, t1b = w0, w1
+            fig3d, nfr = build_3d_figure(motion, t0b, t1b, ski_name)
+            if fig3d is None:
+                st.warning("Not enough valid data in this window for a 3D view.")
+            else:
+                show_fig(fig3d)
+                st.caption((f"{buoy if not buoy.isdigit() else 'Buoy ' + buoy}: from the edge change before it to the next "
+                            "edge change. " if brow is not None else "")
+                           + f"Ski: {ski_name}. Drag to rotate. Line = where the nose pointed (dark = early).")
+                present_caption("Press Play to watch the ski tip onto its edge and swing round.")
+        with right:
+            if len(phases) == 0:
+                st.caption("No turns found with these settings.")
+            elif brow is not None:
+                _buoy_tiles(brow, use_R is not None, truth)
+            elif sel is not None and (phases["event_id"] == int(sel.event_id)).any():
+                row = phases[phases["event_id"] == int(sel.event_id)].iloc[0]
+                ta_, yo = float(row["turn_angle_abs_deg"]), float(row["yaw_only_angle_deg"])
+                short = (1 - abs(yo) / ta_) * 100 if ta_ > 1e-9 else float("nan")
+                rows_ = [("Turn angle (°)", _f(ta_)), ("Pre-turn (°)", _f(abs(row["pre_turn_angle_deg"]))),
+                         ("Pre-turn (s)", _f(row["pre_turn_duration_s"], 2)), ("Exit (°)", _f(abs(row["exit_angle_deg"]))),
+                         ("Yaw-only (°)", _f(abs(yo))), ("Yaw-only shortfall (%)", _f(short)),
+                         ("Peak edge angle (°)", _f(abs(row["peak_edge_deg"]))),
+                         ("Peak rate (°/s)", _f(abs(row["peak_heading_rate_dps"])))]
+                tv = _truth_value(truth, row)
+                if np.isfinite(tv):
+                    rows_.insert(1, ("SYNTHETIC truth (°)", _f(tv)))
+                st.markdown(_card(f"Turn {win_choice}", rows_, "Turn angle = from the knee to the end of the fast "
+                                  "rotation. Pick a buoy above to see its cycle."), unsafe_allow_html=True)
+            else:
+                ta_m = phases["turn_angle_abs_deg"].mean()
+                yo_m = phases["yaw_only_angle_deg"].abs().mean()
+                st.markdown(_card("Whole recording", [
+                    ("Recording length (s)", _f(t_all[1] - t_all[0], 1)), ("Turns found", str(len(phases))),
+                    ("Mean turn angle (°)", _f(ta_m)), ("Mean yaw-only (°)", _f(yo_m)),
+                    ("Mean yaw-only shortfall (%)", _f((ta_m - yo_m) / ta_m * 100 if ta_m > 1e-9 else float("nan"))),
+                    ("Mean peak edge (°)", _f(phases["peak_edge_deg"].abs().mean())),
+                    ("Mean turn duration (s)", _f(phases["turn_duration_s"].mean(), 2))],
+                    "Pick a buoy / turn above, or one turn under Window."), unsafe_allow_html=True)
+        if brow is not None:
+            section_title(f"{'Buoy ' + buoy if buoy.isdigit() else buoy}: heading rate and phases",
+                          "Black = how fast the ski really swings round. Thin orange = what the ski-frame yaw rate sees.")
+            show_fig(_buoy_rate_chart(motion, brow))
+            section_title("Edge angle and nose pitch")
+            show_fig(_buoy_edge_chart(motion, brow))
+            if use_R is None:
+                st.caption("The mounting is not calibrated, so edge and nose pitch are not meaningful here "
+                           "(Calibrate page).")
+            else:
+                st.caption("Edge: + = right edge down. Nose pitch: + = nose up.")
+            report = _advice(phases, ski_name, speed, rope_m, use_R is not None, synth, on_water)
+            items = [it for it in report.items if it.turn_index == bi]
+            if items:
+                section_title(f"Advice for {buoy}", "Experimental; see the Advice tab for the caveats.")
+                st.markdown("".join(_advice_card(it) for it in items), unsafe_allow_html=True)
+        elif len(phases) == 0:
+            st.info("No turns found. Try the other 'Find turns from' option or lower the thresholds on Analyze.")
+
+    # ================================================================= Course map
+    with tabs[1]:
+        if len(path) and has_buoys:
+            st.markdown(f'<span style="color:{TOKENS["warn_text"]};font-weight:600">Estimated path — rope model '
+                        'corrected at each wake crossing; not GPS.</span>' + (' <b>SYNTHETIC data.</b>' if synth else ""),
+                        unsafe_allow_html=True)
+            zoom = False
+            if brow is not None:
+                zoom = st.toggle("Zoom to the selected buoy", value=True, key="m3d_zoom")
+            show_fig(_course_map(path, bdf, phases, labels, buoy, zoom))
+            st.caption(f"To scale (1 m is the same on both axes). Course: gate to buoy 1 = 27 m, buoy to buoy = 41 m, "
+                       f"buoys {co.SKIER_BUOY_OFFSET_M} m from the centre line. Boat {speed} km/h, rope {rope_k} "
+                       f"({rope_m:g} m). Blue = pre-turn, orange = true turn, green = exit; diamonds = the knee. "
+                       "Numbers = estimated width at each buoy. Buoy 1 is on the skier's left.")
+        elif on_water is False and not has_buoys:
+            st.info("The course map needs an on-water pass; bench recordings have no buoys.")
+        elif len(phases) == 0:
+            st.info("No turns were found, so no course map.")
+        else:
+            st.info("No buoys were recognised. The map needs turns about one buoy interval apart; pick which "
+                    "turn is buoy 1 under Pass settings, or check the boat speed.")
+
+    # ================================================================= Compare buoys
+    with tabs[2]:
+        if len(phases) < 2:
+            st.info("Need at least two turns to compare.")
+        else:
+            section_title("Every turn's heading rate, lined up at the knee",
+                          "Time 0 is when each turn starts. Rotation in the turn's own direction is drawn upward. "
+                          "Blue = left turns, orange = right turns" + (f"; {buoy} is drawn thick." if brow is not None else "."))
+            show_fig(_compare_chart(motion, phases, labels, buoy))
+            present_caption("Curves that sit on top of each other mean repeatable turns.")
+
+    # ================================================================= Advice
+    with tabs[3]:
+        _advice_tab(phases, labels, ski_name, speed, rope_m, use_R is not None, synth, on_water)
+
+    # ================================================================= Charts
+    with tabs[4]:
+        sub = st.tabs(["Yaw vs heading rate", "Heading", "Edge angle"])
+        with sub[0]:
+            show_fig(_lines(motion, [("yaw_rate_body_dps", "ski-frame yaw rate", TOKENS["right"], None),
+                                     ("heading_rate_dps", "world heading rate", TOKENS["signal"], None),
+                                     ("pitch_rate_body_dps", "ski-frame pitch rate", TOKENS["left"], "dot")],
+                            "rate (°/s)", events, window=xrange))
+            st.caption("On edge, the true heading rate (black) is taller than the yaw rate turn detection uses (orange).")
+            present_caption("The black line is how fast the ski really swings round; the orange line is what the "
+                            "ski-frame yaw sensor sees. They differ most when the ski is tipped on edge.")
+        with sub[1]:
+            show_fig(_lines(motion, [("heading_deg", "world heading (this page)", TOKENS["signal"], None),
+                                     (lambda m: tl.df["yaw_rel_deg"].reindex(m.index), "Analyze yaw_rel estimate", TOKENS["left"], "dot"),
+                                     (_cum_yaw, "integral of ski-frame yaw rate", TOKENS["right"], "dash")],
+                            "heading (°), 0 = start", events, window=xrange))
+            st.caption("The dashed line falls short of the black line whenever the ski is on edge.")
+            present_caption("How far the nose has swung since the start.")
+        with sub[2]:
+            show_fig(_lines(motion, [("edge_deg", "edge angle", TOKENS["signal"], None)], "edge angle (°)", events,
+                            window=xrange))
+            st.caption("Rolled over relative to the horizontal; positive = right edge down.")
+            present_caption("How far the ski is rolled over; the sign flips from one turn to the next.")
+        if not present():
+            with st.expander("Rough path sketch (experimental)"):
+                if sel is None:
+                    st.caption("Choose a single turn in 'Window' above to see a rough top view and side view.")
                 else:
-                    top, side = _path_figs(path)
-                    c1, c2 = st.columns(2)
-                    with c1:
-                        st.markdown("Top view (x-y)")
-                        show_fig(top)
-                    with c2:
-                        st.markdown("Side view (x-z)")
-                        show_fig(side)
-                    st.caption(f"ROUGH: drifts within seconds (0.01 g of error grows to about {info['error_m']:.2f} m "
-                               f"over this {info['duration_s']:.1f} s turn). Colour = time; green diamond = start.")
+                    pth, info = m3.short_path(motion, float(sel.t_start_s), float(sel.t_end_s))
+                    if pth.empty:
+                        st.caption("Not enough valid data for a path in this turn.")
+                    else:
+                        top, side = _path_figs(pth)
+                        p1, p2 = st.columns(2)
+                        with p1:
+                            st.markdown("Top view (x-y)")
+                            show_fig(top)
+                        with p2:
+                            st.markdown("Side view (x-z)")
+                            show_fig(side)
+                        st.caption(f"ROUGH: drifts within seconds (0.01 g of error grows to about {info['error_m']:.2f} m "
+                                   f"over this {info['duration_s']:.1f} s turn). Colour = time; green diamond = start.")
+
+    # ================================================================= Table
+    with tabs[5]:
+        st.markdown("##### Per-turn comparison")
+        if phases.empty:
+            st.caption("No turns found with these settings.")
+        else:
+            ph = phases
+            ta_ = ph["turn_angle_abs_deg"]
+            tt_ = pd.DataFrame({
+                "Turn": labels,
+                "Direction": ph["direction"],
+                "Turn angle (°)": ta_,
+                "Pre-turn (°)": ph["pre_turn_angle_deg"].abs(), "Pre-turn (s)": ph["pre_turn_duration_s"],
+                "Exit (°)": ph["exit_angle_deg"].abs(), "Cycle (°)": ph["cycle_angle_deg"].abs(),
+                "Yaw-only (°)": ph["yaw_only_angle_deg"].abs(),
+                "Yaw-only shortfall (%)": ((1 - ph["yaw_only_angle_deg"].abs() / ta_.where(ta_ > 1e-9)) * 100).clip(0, 100),
+                "Peak heading rate (°/s)": ph["peak_heading_rate_dps"].abs(),
+                "Peak edge angle (°)": ph["peak_edge_deg"], "Max |nose pitch| (°)": ph["peak_nose_pitch_deg"].abs(),
+                "Pre-turn braking (g)": ph["pre_turn_decel_g"],
+                "Turn start (s)": ph["t_turn_start_s"], "Turn end (s)": ph["t_turn_end_s"],
+                "Knee quality": ph["knee_quality"], "Start method": ph["start_method"], "Window source": ph["window_source"]})
+            old = table.set_index("event_id")
+            tt_["Heading change, whole lobe (°)"] = ph["event_id"].map(old["heading_change_deg"]).abs().to_numpy()
+            tt_["Window id"] = [next((k for k, r in tid.items() if int(r.event_id) == int(i)), str(i)) for i in ph["event_id"]]
+            default_cols = ["Turn", "Direction", "Turn angle (°)", "Pre-turn (s)", "Yaw-only shortfall (%)",
+                            "Peak heading rate (°/s)", "Peak edge angle (°)"]
+            course_truth = bool(truth) and "true_turn_heading_change_deg" in truth[0]
+            if truth:
+                tv = [_truth_value(truth, ph.iloc[k]) for k in range(len(ph))]
+                pos = list(tt_.columns).index("Turn angle (°)" if course_truth else "Cycle (°)") + 1
+                tt_.insert(pos, "SYNTHETIC truth (°)", tv)
+                default_cols.insert(3, "SYNTHETIC truth (°)")
+                if not course_truth:
+                    default_cols.insert(3, "Cycle (°)")
+            show_all = False
+            if not present():
+                show_all = st.toggle("Show all columns", key="m3d_allcols")
+            cfgc = {c: st.column_config.NumberColumn(c, format="%.0f") for c in tt_.columns if tt_[c].dtype.kind == "f"}
+            cfgc["Yaw-only shortfall (%)"] = st.column_config.ProgressColumn(
+                "Yaw-only shortfall (%)", min_value=0, max_value=100, format="%.0f%%",
+                help="Share of the true-turn angle that the ski-frame yaw rate misses.")
+            for c in ("Pre-turn (s)", "Turn start (s)", "Turn end (s)", "Knee quality", "Pre-turn braking (g)"):
+                cfgc[c] = st.column_config.NumberColumn(c, format="%.2f")
+            show_df(tt_.round(2), hide_index=True, column_config=cfgc,
+                    column_order=list(tt_.columns) if show_all else default_cols)
+            st.caption("Turn angle = heading change from the knee (the skier's sink) to the end of the fast rotation. "
+                       "Yaw-only shortfall = the share of that turn the ski-frame yaw rate does not see (about 23 % at 40° on edge)."
+                       + ((" SYNTHETIC truth = the designed true-turn heading change." if course_truth else
+                           " SYNTHETIC truth = the designed whole-turn yaw change from the demo generator; compare with Cycle (°).")
+                          if truth else ""))
 
 
 page_motion3d()

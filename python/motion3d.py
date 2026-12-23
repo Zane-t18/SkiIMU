@@ -521,3 +521,51 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
             "peak_nose_pitch_deg": float(pc[int(np.nanargmax(np.abs(pc)))]),
             "start_method": used, "knee_quality": float(q), "window_source": src})
     return pd.DataFrame(rows, columns=cols)
+
+
+# ================================================================== turn seeds from the heading rate, pre-turn braking
+def heading_turn_events(motion: pd.DataFrame, params, smooth_hz: float | None = None) -> pd.DataFrame:
+    """Find turns with the SAME rules as ski_core.detect_turns, but on the true WORLD heading rate (ESTIMATE).
+
+    Why: the ski-frame yaw rate under-reads a turn made on a 45-55 deg edge (about 36 % short at 50 deg), so the
+    yaw-based detector can miss on-edge turns entirely.  The heading rate (heading_rate_dps) sees the whole turn.
+    Method: ski_core.detect_turns is run unchanged on a small copy of the timeline whose "yaw" channel carries the
+    heading rate (+ = nose turns left, the same sign), so the hysteresis start/end, minimum peak, minimum
+    duration, merge gap and minimum net rotation all behave exactly as on Analyze.  `params` is a
+    ski_core.DetectionParams (its channel is forced to "yaw"); smooth_hz is the extra detection smoothing
+    (default: params-independent 6 Hz, as Analyze).  Returns the usual event table (event_id, t_start_s, t_end_s,
+    sign, direction, source) - the net rotation inside each window is the heading change, not the yaw integral."""
+    import dataclasses
+
+    import ski_core as sc
+    t = motion["t_s"].to_numpy(float)
+    cols = ["event_id", "t_start_s", "t_end_s", "sign", "direction", "source"]
+    if len(t) < 20:
+        return pd.DataFrame(columns=cols)
+    fs = 1.0 / float(np.median(np.diff(t)))
+    hr = motion["heading_rate_dps"].to_numpy(float)
+    valid = motion["valid"].to_numpy(bool) & np.isfinite(hr)
+    df = pd.DataFrame({"t_s": t, "valid": valid, "yaw_rate_dps": np.where(valid, hr, 0.0)})
+    cfg = sc.ProcessingConfig(detect_smooth_hz=float(6.0 if smooth_hz is None else smooth_hz))
+    tl = sc.Timeline(df=df, fs=fs, cfg=cfg, info={}, warnings=[])
+    return sc.detect_turns(tl, dataclasses.replace(params, channel="yaw"))
+
+
+def pre_turn_decel_g(motion: pd.DataFrame, phases: pd.DataFrame, window_s: float = 0.3) -> np.ndarray:
+    """Mean deceleration ALONG THE DIRECTION OF TRAVEL in the last window_s before each turn start (the knee),
+    in g.  POSITIVE = slowing down.  One value per row of `phases` (a turn_phases table; NaN where not computable).
+
+    Method: the world-frame acceleration (gravity removed, ax_w_g / ay_w_g) is projected on the ski's heading
+    (cos h, sin h) - the ski is taken to travel where it points - and the mean over [knee - window_s, knee] is
+    negated.  ESTIMATE: needs a good mounting calibration; a wobbling accelerometer or side-slip adds error."""
+    t = motion["t_s"].to_numpy(float)
+    h = np.radians(motion["heading_deg"].to_numpy(float))
+    along = motion["ax_w_g"].to_numpy(float) * np.cos(h) + motion["ay_w_g"].to_numpy(float) * np.sin(h)
+    out = np.full(len(phases), np.nan)
+    for k, knee in enumerate(phases["t_turn_start_s"].to_numpy(float)):
+        if not np.isfinite(knee):
+            continue
+        m = (t >= knee - window_s) & (t <= knee) & np.isfinite(along)
+        if m.sum() >= 3:
+            out[k] = -float(np.mean(along[m]))
+    return out
