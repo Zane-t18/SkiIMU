@@ -11,7 +11,8 @@ import streamlit as st
 import ski_core as sc
 import ski_plots as sp
 from ui_common import (HERE, apply_template, data_root, fmt_angle, fmt_g, fmt_rate, fmt_time, mount_path,
-                       number_tiles, present, present_caption, quality_list, show_df, show_fig, synthetic_badge)
+                       number_tiles, page_header, present, present_caption, quality_list, section_title, show_df,
+                       show_fig, synthetic_badge, empty_state, chip_row, note_box)
 
 ROOT = data_root()
 MOUNT_PATH = mount_path()
@@ -55,12 +56,14 @@ STAT_METRICS = {
 
 def page_compare():
     synthetic_badge()
-    st.title("Compare sessions")
+    page_header("Compare sessions", "Put saved sessions side by side, and see what else differed between them.",
+                icon="compare_arrows")
     sp_path = ROOT / "summary" / "session_summary.csv"
     tp_path = ROOT / "summary" / "turns_all.csv"
     if not sp_path.exists() or not tp_path.exists():
-        st.info("Nothing to compare yet. On the Analyze page, analyse a recording and press **Save this analysis to the session "
-                "summary**. Do that for several recordings.")
+        empty_state("compare_arrows", "Nothing to compare yet",
+                    "Analyze a recording and press Save to summary. Do that for two or more recordings, then come back.",
+                    page="views/analyze.py", button="Go to Analyze")
         return
     try:
         sessions = pd.read_csv(sp_path)
@@ -74,7 +77,7 @@ def page_compare():
     turns["date"] = turns["date"].fillna("").astype(str)
 
     pres = present()
-    st.markdown("#### Saved sessions")
+    section_title("Saved sessions", f"{len(sessions)} saved sessions" if not pres else None)
     show_cols = [c for c in ["date", "file", "n_turns", "n_left", "n_right", "rope_length_m", "boat_speed_kph",
                              "data_quality", "mounting", "lowpass_hz", "detect_channel", "gyro_bias_source",
                              "peak_yaw_rate_dps_mean", "peak_yaw_rate_dps_sd", "turn_duration_s_mean", "conditions",
@@ -101,6 +104,7 @@ def page_compare():
     fig = sp.fig_trend(sub.assign(**{metric: sub[metric]}), metric, order, is_dark(), STAT_METRICS[metric])
     try:
         apply_template(fig, height=340, y_title=STAT_METRICS[metric], x_title=None)
+        fig.update_layout(showlegend=False, margin_t=20)
     except Exception:
         pass
     show_fig(fig)
@@ -113,7 +117,7 @@ def page_compare():
         show_df(g)
     st.caption("Boxes show the median and quartiles of turns in each session; dots are individual turns; the dashed line is the mean.")
 
-    st.markdown("#### Compare two sessions")
+    section_title("Compare two sessions", "A is the reference; B is compared against it.")
     if pres:
         fa, fb = order[0], order[min(1, len(order) - 1)]
     else:
@@ -148,7 +152,7 @@ def page_compare():
                           ("technique_focus", "technique focus")]:
             if col in sessions and str(ra.get(col, "")) != str(rb.get(col, "")):
                 diffs.append(("WARN", f"Confounder: {nice}", f"{ra.get(col, '')} vs {rb.get(col, '')}"))
-        st.markdown("#### Confounders (what differs between A and B)")
+        section_title("Confounders", "What differs between A and B besides what you are testing")
         if diffs:
             quality_list(diffs)
             st.caption("These differ between the two sessions, so this is not a like-for-like comparison.")
@@ -157,12 +161,12 @@ def page_compare():
                            "rope length, speed, mounting, filter and detection settings match. Unrecorded differences "
                            "(wind, fatigue, wake, the exact course) can still matter.")])
         if lo <= 0 <= hi:
-            st.warning("The 95% interval (Welch t) for the difference **includes zero**: with this many turns and this "
-                       "much turn-to-turn variation, the difference is not distinguishable from noise.")
+            note_box("warn", "The 95% interval (Welch t) for the difference includes zero: with this many turns and this "
+                             "much turn-to-turn variation, the difference is not distinguishable from noise.")
         else:
-            st.success("The 95% interval (Welch t) for the difference excludes zero. That shows the two samples differ — "
-                       "NOT why (see the confounders above).")
-    with st.expander("Why a difference does not automatically mean 'better'"):
+            note_box("ok", "The 95% interval (Welch t) for the difference excludes zero. That shows the two samples differ — "
+                           "NOT why (see the confounders above).")
+    with st.expander("Why a difference does not automatically mean 'better'", icon=":material/help:"):
         st.markdown(
             "- **Speed and rope length** change the rotation rates a skier *needs* to get around a buoy.\n"
             "- **Water and wake conditions** change impacts and loads.\n"

@@ -18,12 +18,15 @@ import pandas as pd
 import streamlit as st
 
 import pull_runs as pr
-from ui_common import (T, data_root, fmt_time, is_demo, number_tiles, present, present_caption,
-                       quality_list, status_chip, synthetic_badge)
+from ui_common import (T, data_root, fmt_time, is_demo, note_box, number_tiles, page_header, present,
+                       present_caption, quality_list, section_title, status_chip, steps_strip, synthetic_badge,
+                       toast_ok)
 
 synthetic_badge()
-st.title("Import")
-st.warning("[SIMULATED] Import has only been tested against a simulated logger, not yet with the real RP2040.")
+page_header("Import", "Copy the runs saved on the ski logger to this computer. Every copy is checked; "
+            "nothing is ever deleted from the logger.", icon="download")
+note_box("info", "Status: copying and saving runs was bench-tested with the real RP2040 on 2026-11-29 "
+                 "(runs s1010 and s1011). The 'already imported' check after reconnecting is still to be confirmed.")
 present_caption("Import copies the runs saved on the ski logger onto this computer and checks every copy. "
                 "It never deletes anything from the logger.")
 
@@ -112,20 +115,8 @@ def _scan(port: str, out: Path) -> dict:
 
 def _steps(step: int, scan: dict | None):
     fw = f"firmware {scan['status'].get('fw', '?')} · {scan['port']}" if scan else "not connected yet"
-    items = [("1", "Logger connected", fw), ("2", "Choose runs", "tick the runs to copy"),
-             ("3", "Check & save", "every copy is verified")]
-    cells = []
-    for i, (n, title, sub) in enumerate(items, start=1):
-        cur, done = i == step, i < step
-        border = T["left"] if cur else (T["ok"] if done else T["border"])
-        bg = T["left_band"] if cur else T["surface"]
-        mark = "✓" if done else n
-        cells.append(
-            f'<div style="flex:1 1 180px;border:2px solid {border};background:{bg};border-radius:10px;padding:8px 12px">'
-            f'<div style="font-weight:700;color:{T["text"]}">{mark} &nbsp;{html.escape(title)}</div>'
-            f'<div style="color:{T["text2"]};font-size:0.85rem">{html.escape(sub)}</div></div>')
-    st.markdown('<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px">' + "".join(cells) + "</div>",
-                unsafe_allow_html=True)
+    steps_strip([("Logger connected", fw), ("Choose runs", "tick the runs to copy"),
+                 ("Check & save", "every copy is verified")], step)
 
 
 # ------------------------------------------------------------------ state
@@ -205,7 +196,7 @@ if scan:
     if not runs:
         st.info("The logger has no saved runs. Record one (button on the logger), stop it, then connect again.")
     else:
-        st.subheader("Choose runs")
+        section_title("Choose runs", "New runs are ticked for you; runs you already have are not.")
         present_caption("Tick the runs to copy. Runs you already have are unticked; broken copies cannot be ticked.")
         df = pd.DataFrame({
             "Import": [r["status"] == "New" for r in runs],
@@ -227,7 +218,7 @@ if scan:
             st.caption("Runs that are already imported or failed are never (re)copied from here; they are ignored.")
         for r in runs:
             if r["status"] == "Failed check":
-                st.markdown(f'<div style="border-left:4px solid {T["bad"]};background:#FDECEA;color:{T["bad"]};'
+                st.markdown(f'<div style="border-left:4px solid {T["bad"]};background:{T["bad_bg"]};color:{T["bad"]};'
                             f'padding:6px 10px;border-radius:6px;margin:4px 0"><b>{html.escape(r["name"])}</b> failed: '
                             f'{html.escape(r["reason"])}. Not importable; it stays on the logger.</div>',
                             unsafe_allow_html=True)
@@ -251,13 +242,14 @@ if scan:
                     cards.append({"name": r["name"], "ok": False, "reason": r["reason"], "note": None, "info": None})
             bar.progress(1.0, text="Done.")
             ss["imp_saved"] = cards
+            toast_ok(f"Imported {sum(c['ok'] for c in cards)} run(s)")
             st.rerun()
 else:
     present_caption("Nothing read yet: press Connect.")
 
 # ------------------------------------------------------------------ results
 if saved and not is_demo():       # the result card describes real files in My data; hide it in demo mode
-    st.subheader("Result")
+    section_title("Result", "What was saved, and the checks each run passed")
     present_caption("Each saved run passed three checks: the file arrived intact, every row's checksum is right, "
                     "and the row count matches the logger's own count.")
     for c in saved:
@@ -299,7 +291,7 @@ if saved and not is_demo():       # the result card describes real files in My d
             st.switch_page("views/analyze.py")
 
 # ------------------------------------------------------------------ other ways
-with st.expander("Other ways to add data", expanded=False):
+with st.expander("Other ways to add data", expanded=False, icon=":material/upload_file:"):
     st.markdown("Uno bench recordings come from `serial_logger.py`. A dropped CSV is analysed once and is "
                 "**not saved**.")
     up = st.file_uploader("Drop a CSV here", type=["csv", "txt"])

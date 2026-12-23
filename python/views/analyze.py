@@ -16,9 +16,10 @@ import streamlit as st
 import ski_core as sc
 import ski_plots as sp
 from detect_explain import explain_candidates, slider_hint
-from ui_common import (HERE, add_turn_bands, apply_template, cached_recording, data_root, fmt_angle, fmt_g,
-                       fmt_rate, fmt_time, is_demo, list_recordings, mount_path, number_tiles, present,
-                       present_caption, quality_list, show_df, show_fig, status_chip, synthetic_badge)
+from ui_common import (HERE, TOKENS, add_turn_bands, apply_template, cached_recording, data_root, direction_badge,
+                       empty_state, fmt_angle, fmt_g, fmt_rate, fmt_time, is_demo, list_recordings, mount_path,
+                       note_box, number_tiles, page_header, present, present_caption, quality_list, section_title,
+                       show_df, show_fig, synthetic_badge, toast_ok)
 
 ROOT = data_root()
 MOUNT_PATH = mount_path()
@@ -176,6 +177,136 @@ def _sidebar_recordings(files, up, current_key):
 
 
 
+# ------------------------------------------------------------------ turn selection (chart click, pills, table row)
+# One shared selection: session_state["an_turn"] holds the turn label ("L1", "R2" ...) and is the key of the pills.
+# Chart clicks and table-row clicks arrive as callbacks (they run before the page is redrawn), so they may
+# set the pills' key. "an_gen" is part of the chart's key: it is bumped when the selection came from somewhere
+# else, which also clears the chart's own (invisible) selection so the same marker can be clicked again.
+def _bump_chart():
+    st.session_state["an_gen"] = st.session_state.get("an_gen", 0) + 1
+
+
+def _pick_from_chart():
+    ss = st.session_state
+    state = ss.get(f"an_yaw_{ss.get('an_gen', 0)}")
+    try:
+        pts = state["selection"]["points"]
+    except (KeyError, TypeError):
+        pts = []
+    labels, bounds = ss.get("_an_labels", []), ss.get("_an_bounds", [])
+    if not pts or not labels:
+        return
+    p = pts[0]
+    idx = None
+    if p.get("curve_number") == ss.get("_an_marker_curve") and p.get("point_index") is not None:
+        idx = int(p["point_index"])
+    else:
+        x = p.get("x")
+        if x is not None:
+            for i, (t0, t1) in enumerate(bounds):
+                if t0 - 0.15 <= float(x) <= t1 + 0.15:
+                    idx = i
+                    break
+    if idx is not None and 0 <= idx < len(labels):
+        ss["an_turn"] = labels[idx]
+
+
+def _pick_from_table(key):
+    ss = st.session_state
+    try:
+        rows = ss[key]["selection"]["rows"]
+    except (KeyError, TypeError):
+        rows = []
+    labels = ss.get("_an_labels", [])
+    if rows and 0 <= int(rows[0]) < len(labels):
+        ss["an_turn"] = labels[int(rows[0])]
+        _bump_chart()
+
+
+def _step_turn(delta):
+    ss = st.session_state
+    labels = ss.get("_an_labels", [])
+    if labels and ss.get("an_turn") in labels:
+        ss["an_turn"] = labels[(labels.index(ss["an_turn"]) + delta) % len(labels)]
+        _bump_chart()
+
+
+def _turn_zoom_fig(tl, e, ctx, direction, key_suffix=""):
+    """Close-up of ONE turn: filtered yaw rate (with the unfiltered one faint), the turn band and its peak."""
+    T = TOKENS
+    d = tl.df
+    t0, t1 = float(e["t_start_s"]), float(e["t_end_s"])
+    w = d[(d["t_s"] >= t0 - ctx) & (d["t_s"] <= t1 + ctx)]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=w["t_s"], y=w["yaw_rate_raw_dps"], mode="lines", name="unfiltered",
+                             line=dict(color="#B7BEC9", width=1), hovertemplate="%{y:.0f}"))
+    fig.add_trace(go.Scatter(x=w["t_s"], y=w["yaw_rate_dps"], mode="lines", name="filtered",
+                             line=dict(color=T["signal"], width=2), hovertemplate="%{y:.0f}"))
+    inside = w[(w["t_s"] >= t0) & (w["t_s"] <= t1)]
+    if len(inside) and inside["yaw_rate_dps"].notna().any():
+        i = inside["yaw_rate_dps"].abs().idxmax()
+        col = T["left"] if direction == "left" else T["right"]
+        fig.add_trace(go.Scatter(x=[inside.loc[i, "t_s"]], y=[inside.loc[i, "yaw_rate_dps"]], mode="markers+text",
+                                 name="peak", marker=dict(size=11, color=col, line=dict(width=2, color="#FFFFFF")),
+                                 text=[f"{abs(inside.loc[i, 'yaw_rate_dps']):.0f} °/s"], textposition="top center",
+                                 hovertemplate="peak %{y:.0f}"))
+    apply_template(fig, height=270, y_title="Yaw rate (°/s)")
+    ys = w["yaw_rate_dps"].to_numpy(float)
+    if len(ys) and np.isfinite(ys).any():
+        lo, hi = float(np.nanmin(ys)), float(np.nanmax(ys))
+        pad = 0.25 * max(hi - lo, 1.0)
+        fig.update_yaxes(range=[min(lo, 0) - 0.05 * (hi - lo), max(hi, 0) + pad])
+    fig.update_layout(showlegend=True, margin_t=40,
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="right", x=1, font=dict(size=12)))
+    fill = T["left_band"] if direction == "left" else T["right_band"]
+    fig.add_vrect(x0=t0, x1=t1, fillcolor=fill, opacity=1.0, line_width=0, layer="below")
+    return fig
+
+
+def _turn_detail(tl, events, metrics, label, where):
+    """The visual detail of the selected turn: badge, prev/next, tiles (with 'vs average'), close-up chart.
+    `where` ('ov' or 'tn') keeps widget keys unique when it is drawn on two tabs."""
+    ss = st.session_state
+    labels = ss.get("_an_labels", [])
+    i = labels.index(label)
+    m = metrics.iloc[i]
+    e = events[events["event_id"] == m["event_id"]].iloc[0]
+    direction = str(m["direction"])
+    st.markdown(f'<div class="ski-turn-head">{direction_badge(label, direction)}'
+                f'<b>{direction.capitalize()} turn</b>'
+                f'<span class="meta">{m["t_start_s"]:.2f} to {m["t_end_s"]:.2f} s since START</span></div>',
+                unsafe_allow_html=True)
+    with st.container(horizontal=True, key=f"an_nav_{where}"):
+        st.button("Previous turn", icon=":material/chevron_left:", key=f"an_prev_{where}", on_click=_step_turn,
+                  args=(-1,), width="content")
+        st.button("Next turn", icon=":material/chevron_right:", key=f"an_next_{where}", on_click=_step_turn,
+                  args=(1,), width="content")
+
+    def vs(col, absval=True):
+        arr = metrics[col].to_numpy(float)
+        arr = np.abs(arr) if absval else arr
+        v = abs(float(m[col])) if absval else float(m[col])
+        if len(arr) > 1 and np.nanmean(arr) != 0:
+            return f"{(v / np.nanmean(arr) - 1) * 100:+.0f}% vs average"
+        return None
+    number_tiles([
+        ("Duration (s)", fmt_time(m["duration_s"]), vs("duration_s", False),
+         "How long this turn lasted, from the moment the ski started rotating until it stopped."),
+        ("Peak yaw rate (°/s)", fmt_rate(abs(m["peak_yaw_rate_dps"])), vs("peak_yaw_rate_dps"),
+         "How fast the ski rotated at the sharpest moment of this turn."),
+        ("Rotation (°)", fmt_angle(abs(m["net_yaw_deg"])), vs("net_yaw_deg"),
+         "How many degrees the ski turned in total during this turn."),
+        ("Peak acceleration (g)", fmt_g(m["peak_a_mag_g"]), vs("peak_a_mag_g", False),
+         "The hardest push on the ski during this turn, in units of gravity."),
+    ])
+    ctx = 1.0
+    if where == "tn" and not present():
+        ctx = st.slider("Context before/after [s]", 0.0, 3.0, 1.0, 0.25, key="an_ctx")
+    show_fig(_turn_zoom_fig(tl, e, ctx, direction), key=f"an_zoom_{where}")
+    present_caption("A close-up of one turn with a little time before and after it; the dot is the sharpest moment.")
+    return e, m
+
+
 def _rate_fig(tl, col, raw_col, title, events, show_raw):
     """Rate chart with optional unfiltered overlay (two traces -> legend)."""
     fig = sp.fig_signal(tl, col, title, None)
@@ -220,12 +351,16 @@ def page_analyze():
             label, path_for_meta = choice.name, choice
     except sc.RecordingError as e:
         _sidebar_recordings(files, up, None)
+        page_header("Analyze", "Find and measure every turn in one recording.", icon="monitoring")
         st.error(f"Could not read this file: {e}")
         return
     if rec is None:
         _sidebar_recordings(files, up, None)
-        st.info(f"No .csv recordings found in {ROOT}/raw. Record one with serial_logger.py, "
-                "or switch the sidebar to the SYNTHETIC demo data.")
+        page_header("Analyze", "Find and measure every turn in one recording.", icon="monitoring")
+        empty_state("download", "No recordings yet",
+                    f"There are no .csv recordings in {ROOT / 'raw'}. Import a run from the logger, "
+                    "or switch the sidebar to the SYNTHETIC demo data to look around.",
+                    page="views/import_runs.py", button="Import from the logger")
         return
 
     ids = rec.session_ids
@@ -251,6 +386,7 @@ def page_analyze():
         tl = sc.process_session(df, meta_session, cfg)
     except sc.RecordingError as e:
         _sidebar_recordings(files, up, None)
+        page_header(label, "Find and measure every turn in one recording.", icon="monitoring")
         st.error(f"Cannot analyze this recording: {e}")
         return
 
@@ -349,27 +485,37 @@ def page_analyze():
                      "channel and mounting, or switch to manual events."))
         extra += 1
 
+    # ---- turn labels + shared selection (see the selection callbacks above)
+    tid = {int(r.event_id): f"{'L' if r.direction == 'left' else 'R' if r.direction == 'right' else ''}"
+                            f"{int(r.event_id)}" for r in metrics.itertuples()}
+    labels = [tid[int(i)] for i in metrics["event_id"]] if n_turns else []
+    ss["_an_labels"] = labels
+    ss["_an_bounds"] = [(float(a), float(b)) for a, b in zip(metrics["t_start_s"], metrics["t_end_s"])] if n_turns else []
+    if ss.get("_an_turn_rec") != (label, sid):         # another recording: start at its first turn
+        ss["_an_turn_rec"] = (label, sid)
+        ss["an_turn"] = labels[0] if labels else None
+    if labels and ss.get("an_turn") not in labels:
+        ss["an_turn"] = ss.get("_an_last") if ss.get("_an_last") in labels else labels[0]
+    if ss.pop("_an_saved", None):
+        toast_ok("Saved to the session summary")
+
     # ---- header
-    st.subheader(f"{label} · session {sid}")
     demo_file = any("DEMO_DATA" in m for m in rec.messages)
-    chips = st.columns(3 if (demo_file and not is_demo()) else 2)
-    ci = 0
-    if len(chips) == 3:                 # demo-marked file under My data: badge (demo mode already showed it on top)
-        with chips[0]:
-            synthetic_badge(force=True)
-        ci = 1
-    with chips[ci]:
-        status_chip(quality.level, f"Quality: {quality.level} · {extra} note{'' if extra == 1 else 's'}"
-                    " (details in the Data quality tab)")
-    with chips[ci + 1]:
-        status_chip(*mount_chip)
+    if demo_file and not is_demo():     # demo-marked file under My data: badge (demo mode already showed it on top)
+        synthetic_badge(force=True)
+    page_header(label, f"Session {sid} · {quality.duration_s:.0f} s · {quality.measured_rate_hz:.0f} Hz · "
+                f"{n_turns} turn{'' if n_turns == 1 else 's'} found", icon="monitoring",
+                chips=[(quality.level, f"Quality: {quality.level} · {extra} note{'' if extra == 1 else 's'}"),
+                       mount_chip])
+    if not present():
+        st.caption("Details of every check are in the Data quality tab.")
 
     save_clicked = False
-    save_msg = st.container()
     if not present():
         b1, b2, _ = st.columns([1, 1, 2])
         changed = _settings_changed(axis_options)
-        with b1.popover("Settings · changed" if changed else "Settings · defaults"):
+        with b1.popover("Settings · changed" if changed else "Settings · defaults", icon=":material/tune:",
+                        width="stretch"):
             st.radio("Events", MODES, key="an_mode")
             st.caption("Filter and turn-detection sliders are at the top of the Overview tab.")
             st.markdown("**Advanced**")
@@ -382,7 +528,18 @@ def page_analyze():
             st.checkbox("Overlay unfiltered rate", key="an_raw")
             st.checkbox("Show orientation estimate", key="an_orient")
             st.button("Reset to defaults", on_click=_reset_settings, args=(axis_options,))
-        save_clicked = b2.button("Save to summary", type="primary", disabled=metrics.empty)
+        save_clicked = b2.button("Save to summary", type="primary", disabled=metrics.empty,
+                                 icon=":material/save:", width="stretch")
+
+    # ---- phone only: the sidebar list is hidden behind a button, so offer a compact picker in the page
+    if up is None and files:
+        with st.container(key="an_rec_main"):
+            names_all = [p.name for p in files]
+            ss["an_pick_main"] = choice.name if choice is not None else names_all[0]
+
+            def _on_pick_main():
+                st.session_state["selected_recording"] = st.session_state["an_pick_main"]
+            st.selectbox("Recording", names_all, key="an_pick_main", on_change=_on_pick_main)
 
     # ---- number tiles
     def _sd(x):
@@ -405,7 +562,8 @@ def page_analyze():
          "How long the recording is and how often the sensor was read."),
     ])
 
-    tab_ov, tab_turns, tab_q, tab_notes = st.tabs(["Overview", f"Turns ({n_turns})", "Data quality", "Session notes"])
+    tab_ov, tab_turns, tab_q, tab_notes = st.tabs(["Overview", f"Turns ({n_turns})",
+                                                   "Data quality", "Session notes"])
     show_raw = bool(s["an_raw"])
 
     # ================= Overview
@@ -413,7 +571,7 @@ def page_analyze():
         rejected = pd.DataFrame()
         if not present():
             with st.expander("Turn detection & filters · " + ("changed" if _panel_changed() else "defaults"),
-                             expanded=True):
+                             expanded=_panel_changed(), icon=":material/tune:"):
                 cf, cd = st.columns(2)
                 with cf:
                     st.markdown("**Filters**")
@@ -441,8 +599,42 @@ def page_analyze():
             if not manual:
                 cand = explain_candidates(tl, params)
                 rejected = cand[(~cand["kept"]) & (cand["shown_peak_dps"] >= params.min_peak_dps)]
-        st.markdown("#### Yaw rate (°/s)")
-        show_fig(sp.add_rejected_bands(_rate_fig(tl, "yaw_rate_dps", "yaw_rate_raw_dps", "Yaw rate (°/s)", events, show_raw), rejected))
+        section_title("Yaw rate (°/s)", None if present() else "Click a turn's marker (or its label below) to open it. "
+                      "Drag to zoom, double-click to reset.")
+        yfig = sp.add_rejected_bands(_rate_fig(tl, "yaw_rate_dps", "yaw_rate_raw_dps", "Yaw rate (°/s)", events, show_raw),
+                                     rejected)
+        sel_label = ss.get("an_turn")
+        if n_turns and sel_label in labels:
+            k = labels.index(sel_label)
+            dirn = str(metrics["direction"].iloc[k])
+            yfig.add_vrect(x0=float(metrics["t_start_s"].iloc[k]), x1=float(metrics["t_end_s"].iloc[k]),
+                           fillcolor=TOKENS["right_sel"] if dirn == "right" else TOKENS["left_sel"],
+                           opacity=1.0, line_width=0, layer="below")
+        marker_curve = None
+        if n_turns:       # one clickable marker per turn, at its sharpest moment
+            xs, ys = [], []
+            for r_ in metrics.itertuples():
+                w_ = tl.df[(tl.df["t_s"] >= r_.t_start_s) & (tl.df["t_s"] <= r_.t_end_s)]
+                if len(w_) and w_["yaw_rate_dps"].notna().any():
+                    j = w_["yaw_rate_dps"].abs().idxmax()
+                    xs.append(float(w_.loc[j, "t_s"])); ys.append(float(w_.loc[j, "yaw_rate_dps"]))
+                else:
+                    xs.append(float((r_.t_start_s + r_.t_end_s) / 2)); ys.append(0.0)
+            cols_ = [TOKENS["left"] if d_ == "left" else TOKENS["right"] for d_ in metrics["direction"]]
+            for tr in yfig.data:      # invisible markers on the line itself: only traces with markers can be clicked
+                if tr.name != "unfiltered":
+                    tr.update(mode="lines+markers", marker=dict(size=7, opacity=0),
+                              selected=dict(marker=dict(opacity=0)), unselected=dict(marker=dict(opacity=0)),
+                              hovertemplate="%{x:.2f} s · %{y:.0f} °/s<extra></extra>")
+            marker_curve = len(yfig.data)
+            yfig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name="turn", showlegend=False, text=labels,
+                                      marker=dict(size=11, color=cols_, line=dict(width=2, color="#FFFFFF")),
+                                      selected=dict(marker=dict(size=11, opacity=1)),
+                                      unselected=dict(marker=dict(opacity=1)),
+                                      hovertemplate="%{text}: %{y:.0f} °/s<extra></extra>"))
+            yfig.update_layout(hovermode="closest", hoverdistance=30, clickmode="event+select")
+        ss["_an_marker_curve"] = marker_curve
+        show_fig(yfig, key=f"an_yaw_{ss.get('an_gen', 0)}", on_select=_pick_from_chart, selection_mode="points")
         if len(rejected):
             with st.container(border=True):
                 st.markdown(f"**Not counted as turns ({len(rejected)})**")
@@ -457,24 +649,29 @@ def page_analyze():
         st.caption("Shaded bands = detected turns (blue L = left / positive yaw, orange R = right / negative). Band edges are "
                    "where the rate crosses the boundary threshold: a software definition, not a biomechanical one. "
                    "Use zoom/pan; hover shows exact values.")
-        st.markdown("#### Total acceleration (g)")
+        if n_turns:
+            section_title("Selected turn")
+            st.pills("Turn", labels, key="an_turn", on_change=_bump_chart, label_visibility="collapsed")
+            ss["_an_last"] = ss.get("an_turn") or ss.get("_an_last")
+            _turn_detail(tl, events, metrics, ss.get("an_turn") or ss.get("_an_last") or labels[0], "ov")
+        section_title("Total acceleration (g)")
         show_fig(sp.fig_signal(tl, "a_mag_g", "Total acceleration (g)", events))
         present_caption("How hard the ski is being pushed overall; spikes are rough water or hard edge changes.")
-        st.markdown("#### More signals")
+        section_title("More signals", None if present() else "One chart at a time.")
         opts = MORE if s["an_orient"] else MORE[:3]
         if ss.get("an_more") not in opts:      # e.g. Orientation was selected and then switched off
             ss["an_more"] = opts[0]
         more = st.segmented_control("More signals", opts, key="an_more", label_visibility="collapsed")
         if more == "Roll rate":
-            st.markdown("##### Roll rate (°/s)")
+            section_title("Roll rate (°/s)")
             show_fig(_rate_fig(tl, "roll_rate_dps", "roll_rate_raw_dps", "Roll rate (°/s)", events, show_raw))
             present_caption("How fast the ski rolls onto its edge and back.")
         elif more == "Pitch rate":
-            st.markdown("##### Pitch rate (°/s)")
+            section_title("Pitch rate (°/s)")
             show_fig(_rate_fig(tl, "pitch_rate_dps", "pitch_rate_raw_dps", "Pitch rate (°/s)", events, show_raw))
             present_caption("How fast the tip of the ski moves up and down.")
         elif more == "Acceleration by axis":
-            st.markdown("##### Acceleration by axis (g)")
+            section_title("Acceleration by axis (g)")
             show_fig(sp.fig_accel_axes(tl, events))
             present_caption("Push along the ski (forward), sideways (left) and up, in units of gravity.")
         elif more == "Orientation estimate":
@@ -498,21 +695,24 @@ def page_analyze():
             st.caption("No turns found. Lower the start/minimum-peak thresholds, check the channel and mounting, "
                        "or switch to manual events.")
         else:
-            tid = {int(r.event_id): f"{'L' if r.direction == 'left' else 'R' if r.direction == 'right' else ''}"
-                                    f"{int(r.event_id)}" for r in metrics.itertuples()}
             friendly = pd.DataFrame({
-                "Turn": [tid[int(i)] for i in metrics["event_id"]],
+                "Turn": labels,
                 "Direction": metrics["direction"].astype(str).str.capitalize().to_numpy(),
                 "Start (s)": metrics["t_start_s"].to_numpy(float),
                 "Duration (s)": metrics["duration_s"].to_numpy(float),
                 "Peak yaw rate (°/s)": np.abs(metrics["peak_yaw_rate_dps"].to_numpy(float)),
                 "Rotation (°)": np.abs(metrics["net_yaw_deg"].to_numpy(float)),
             })
+            section_title("All turns", None if present() else "Click a row to open that turn below and highlight it "
+                          "on the Overview chart.")
             allcols = st.toggle("Show all metrics", value=False, key="an_allmetrics")
+            tkey = "an_tbl_all" if allcols else "an_tbl"
             if allcols:
-                show_df(metrics.round(3), hide_index=True)
+                st.dataframe(metrics.round(3), hide_index=True, width="stretch", key=tkey, selection_mode="single-row",
+                             on_select=lambda k=tkey: _pick_from_table(k))
             else:
-                show_df(friendly, hide_index=True, column_config={
+                st.dataframe(friendly, hide_index=True, width="stretch", key=tkey, selection_mode="single-row",
+                             on_select=lambda k=tkey: _pick_from_table(k), column_config={
                     "Start (s)": st.column_config.NumberColumn(format="%.2f"),
                     "Duration (s)": st.column_config.NumberColumn(format="%.2f"),
                     "Peak yaw rate (°/s)": st.column_config.NumberColumn(format="%.0f"),
@@ -521,24 +721,45 @@ def page_analyze():
                             "through how many degrees.")
             if not present():
                 st.download_button("Download these metrics (CSV)", metrics.to_csv(index=False).encode(),
-                                   file_name=f"{Path(label).stem}_turn_metrics.csv", mime="text/csv")
+                                   file_name=f"{Path(label).stem}_turn_metrics.csv", mime="text/csv",
+                                   icon=":material/download:")
             frac = sc.rotation_energy_fraction(tl, events, "yaw")
             if np.isfinite(frac):
                 st.caption(f"Share of rotation energy about the ski's vertical axis inside the events: {frac:.2f}. "
                            "If this is very low (< 0.25) the 'vertical' axis may not be vertical: recheck the mounting.")
 
-            st.markdown("#### Turn-to-turn consistency")
+            cur_label = ss.get("an_turn") or ss.get("_an_last") or labels[0]
+            section_title("Inspect one turn", f"Selected: {cur_label}. Change it with the table, the pills on the "
+                          "Overview tab, or the arrows.")
+            with st.container(border=True):
+                e_sel, m_sel = _turn_detail(tl, events, metrics, cur_label, "tn")
+            with st.expander("All signals for this turn (rates, angular acceleration, acceleration)"):
+                show_fig(sp.fig_event_zoom(tl, e_sel, float(ss.get("an_ctx", 1.0)), is_dark()), key="an_zoom_all")
+            row = metrics[metrics["event_id"] == m_sel["event_id"]].T
+            row.columns = ["value"]
+            row["value"] = row["value"].map(lambda v: f"{v:.4g}" if isinstance(v, (int, float, np.floating, np.integer))
+                                            and not isinstance(v, bool) else str(v))
+            with st.expander("All metrics for this turn"):
+                show_df(row)
+
+            section_title("Turn-to-turn consistency")
             cons = sc.consistency_summary(metrics)
             if len(cons):
                 show_df(cons.round(2), hide_index=True)
                 st.caption("SD = sample standard deviation; CV = SD ÷ |mean|. Signed metrics are compared by "
                            "magnitude. With 5–10 turns, an SD or CV is itself uncertain: treat small differences as noise.")
 
-            st.markdown("#### Rate profiles on a common time axis")
+            section_title("Rate profiles on a common time axis", "The selected turn is drawn thick.")
             chans = ["yaw", "roll", "pitch", "magnitude"]
             pch = st.selectbox("Profile of", chans, index=chans.index(channel))
             phase, profs = sc.normalized_profiles(tl, events, pch)
-            show_fig(sp.fig_profiles(phase, profs, events["event_id"].tolist(), is_dark(), pch))
+            pfig = sp.fig_profiles(phase, profs, events["event_id"].tolist(), is_dark(), pch)
+            want = f"turn {int(m_sel['event_id'])}"
+            for tr in pfig.data:
+                if tr.name == want:
+                    tr.line = dict(color=TOKENS["left"] if str(m_sel["direction"]) == "left" else TOKENS["right"], width=3.5)
+                    tr.opacity = 1.0
+            show_fig(pfig, key="an_profiles")
             present_caption("All turns laid on top of each other: similar shapes mean similar, repeatable turns.")
             sim = sc.profile_similarity(profs)
             if len(sim):
@@ -547,20 +768,6 @@ def page_analyze():
                     show_df(sim.round(3), hide_index=True)
                     st.caption("Pearson r of one turn's profile against the mean of all the OTHER turns "
                                "(1 = same shape) and the RMS difference in deg/s.")
-
-            st.markdown("#### Inspect one turn")
-            tlabels = {tid.get(int(i), str(i)): i for i in events["event_id"]}
-            eid = tlabels[st.selectbox("Turn", list(tlabels))]
-            e = events[events["event_id"] == eid].iloc[0]
-            ctx = st.slider("Context before/after [s]", 0.0, 3.0, 1.0, 0.25)
-            show_fig(sp.fig_event_zoom(tl, e, ctx, is_dark()))
-            present_caption("A close-up of one turn with a little time before and after it.")
-            row = metrics[metrics["event_id"] == eid].T
-            row.columns = ["value"]
-            row["value"] = row["value"].map(lambda v: f"{v:.4g}" if isinstance(v, (int, float, np.floating, np.integer))
-                                            and not isinstance(v, bool) else str(v))
-            with st.expander("All metrics for this turn"):
-                show_df(row)
 
             with st.expander("How much does the low-pass cutoff change the peaks and timing?"):
                 if st.button("Compute filter sensitivity"):
@@ -579,7 +786,7 @@ def page_analyze():
     with tab_q:
         quality_list(rows)
         present_caption("Each line is one automatic check on the recording; green is fine, amber deserves a look.")
-        st.markdown("#### Timing and raw data inspector")
+        section_title("Timing and raw data inspector", "Row-to-row timing and the raw sensor values exactly as logged.")
         show_fig(sp.fig_timing(df, quality.nominal_rate_hz, is_dark()))
         show_fig(sp.fig_raw_inspector(df, is_dark()))
         flagged = df[df["flags"].fillna(0).astype(int) != 0] if "flags" in df else pd.DataFrame()
@@ -619,7 +826,7 @@ def page_analyze():
             shown = {k: v for k, v in meta.items() if k in sc.META_FIELDS and str(v) != ""}
             st.caption("Notes for this session: " + ("; ".join(f"{k}: {v}" for k, v in shown.items()) or "none"))
         else:
-            st.markdown("#### Session notes and saving")
+            section_title("Session notes", "Typed in by you; saved next to the recording.")
             with st.form("meta_form"):
                 cols = st.columns(3)
                 labels = {"date": "Date (YYYY-MM-DD)", "skier": "Skier", "rope_length_m": "Rope length [m]",
@@ -628,24 +835,39 @@ def page_analyze():
                           "sensor_mount_notes": "Sensor mounting notes", "notes": "Other notes"}
                 for i, k in enumerate(sc.META_FIELDS):
                     vals[k] = cols[i % 3].text_input(labels[k], str(meta.get(k, "")))
-                submitted = st.form_submit_button("Save notes")
+                submitted = st.form_submit_button("Save notes", icon=":material/save:")
             if submitted and up is None:
                 meta.update(vals)
                 sc.save_session_meta(path_for_meta, meta)
-                st.success("Notes saved next to the recording.")
+                toast_ok("Notes saved next to the recording")
             st.caption("These fields are typed in by you. The IMU cannot measure speed, rope length or conditions, "
                        "but they strongly affect comparisons (Compare page).")
 
-    # ---- Save to summary (handled last so the notes form values are known)
+    # ---- Save to summary: ask first (a dialog), because it appends rows to the shared summary files
+    @st.dialog("Save this analysis to the summary?")
+    def _confirm_summary():
+        st.write(f"**{label}** · session {sid} · **{n_turns} turns** · quality {quality.level}.")
+        st.write("This adds one row to `session_summary.csv` and one row per turn to `turns_all.csv` in "
+                 f"`{ROOT / 'summary'}`, with the settings used so the result can be reproduced. "
+                 "Notes you saved in the Session notes tab are included.")
+        if _panel_changed() or _settings_changed(axis_options):
+            st.warning("Some settings are not at their defaults. Comparisons are only fair between sessions "
+                       "analysed with the same settings.")
+        c1, c2 = st.columns(2)
+        if c1.button("Save", type="primary", width="stretch"):
+            m2 = dict(meta)
+            if not m2.get("date"):
+                m2["date"] = datetime.fromtimestamp(Path(path_for_meta).stat().st_mtime).strftime("%Y-%m-%d") \
+                    if Path(path_for_meta).exists() else ""
+            sc.save_analysis_summary(ROOT, path_for_meta, sid, metrics, quality, m2, cfg, params, tl,
+                                     sc.mounting_id(use_R))
+            ss["_an_saved"] = True
+            st.rerun()
+        if c2.button("Cancel", width="stretch"):
+            st.rerun()
+
     if save_clicked:
-        m2 = {**meta, **{k: v for k, v in vals.items() if v != ""}}
-        if not m2.get("date"):
-            m2["date"] = datetime.fromtimestamp(Path(path_for_meta).stat().st_mtime).strftime("%Y-%m-%d") \
-                if Path(path_for_meta).exists() else ""
-        sc.save_analysis_summary(ROOT, path_for_meta, sid, metrics, quality, m2, cfg, params, tl,
-                                 sc.mounting_id(use_R))
-        save_msg.success(f"Saved to {ROOT / 'summary'} (session_summary.csv and turns_all.csv). "
-                         "Settings used are stored with the numbers so the result can be reproduced.")
+        _confirm_summary()
 
 
 page_analyze()

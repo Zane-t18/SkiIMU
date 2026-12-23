@@ -943,6 +943,25 @@ def G4_calibrate_default_file():
     assert sel and sel[0].value.name == "DEMO_mount_cal.csv", [s.value for s in at.selectbox]
 
 
+@test
+def G7_dashboard_v3_home_selection_import_banner():
+    # Home is the default page, shows the latest recording and the SYNTHETIC banner in demo mode
+    at = new_app(source="demo")
+    no_exc(at, "home")
+    assert "Latest recording" in md_text(at) and "SYNTHETIC" in md_text(at)
+    # a turn picked by label (pill / chart click / table row all set this key) opens that turn's detail
+    goto(at, "views/analyze.py")
+    at.session_state["an_turn"] = "R2"
+    at.run()
+    no_exc(at, "turn selected")
+    assert "Right turn" in md_text(at) and ">R2<" in md_text(at), "selected turn detail missing"
+    assert at.session_state["an_turn"] == "R2"
+    # the Import page states the honest bench status (not the old [SIMULATED] banner)
+    goto(at, "views/import_runs.py")
+    assert "bench-tested with the real RP2040 on 2026-11-29" in md_text(at)
+    assert "[SIMULATED]" not in md_text(at)
+
+
 # ============================================================ G6: 3D motion mapper (python/motion3d.py)
 def _synthetic_edge_turn(fs=100.0, v=3.0):
     """A Timeline-like table for a ski that rolls to 40 deg, then swings 180 deg about the WORLD vertical on edge.

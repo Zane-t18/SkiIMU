@@ -253,10 +253,12 @@ def fig_trend(turns, metric, order, dark=False, ylabel=None):
 # Redesign (2026-11) chart helpers. Pure Plotly, no streamlit.  Chart titles belong in
 # the page (st.markdown), NOT in the figure, so nothing can overlap the turn-label row.
 # =====================================================================================
-TOKENS = dict(bg="#F6F7F9", surface="#FFFFFF", border="#E2E5EA", text="#141821", text2="#3A4250",
-              muted="#525B69", left="#1F5FBF", left_band="#DCE7F7", right="#C2570C", right_band="#FBE5D3",
-              ok="#1E7A46", warn="#C08A00", warn_text="#6E4500", warn_bg="#FFF4DB", bad="#B42318",
-              grid="#EEF0F3", zero="#C9CED6", signal="#141821")
+TOKENS = dict(bg="#F4F6FA", surface="#FFFFFF", border="#E1E5EC", text="#141821", text2="#3A4250",
+              muted="#525B69", left="#1F5FBF", left_band="#DCE7F7", left_text="#174A96",
+              right="#C2570C", right_band="#FBE5D3", right_text="#9A4106",
+              ok="#1E7A46", ok_bg="#E6F4EC", warn="#C08A00", warn_text="#6E4500", warn_bg="#FFF4DB",
+              bad="#B42318", bad_bg="#FDECEA", grid="#EEF0F3", zero="#C9CED6", signal="#141821",
+              left_sel="#B9D0F2", right_sel="#F6C9A3")
 FONT_FAMILY = "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
 _TOP_MARGIN = 34          # px reserved above the plot for turn labels (L1, R2 ...)
 
@@ -270,8 +272,9 @@ def apply_template(fig, height=280, y_title=None, x_title="time since START (s)"
     fig.update_layout(
         height=height, paper_bgcolor=T["surface"], plot_bgcolor=T["surface"],
         font=dict(family=FONT_FAMILY, color=T["text"], size=13), title=None,
-        margin=dict(l=64, r=16, t=_TOP_MARGIN + (28 if n_traces > 1 else 0), b=60),
+        margin=dict(l=58, r=14, t=_TOP_MARGIN + (28 if n_traces > 1 else 0), b=58),
         hovermode="x unified", showlegend=n_traces > 1,
+        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=T["zero"], font=dict(family=FONT_FAMILY, size=13, color=T["text"])),
         legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font=dict(size=12)),
     )
     # With a legend, it sits at y just above the plot (inside the extra 28 px), below the label row.
@@ -307,7 +310,7 @@ def add_turn_bands(fig, events):
         tag = "L" if left else "R" if right else ""
         fig.add_annotation(x=(e["t_start_s"] + e["t_end_s"]) / 2, y=y_label, xref="x", yref="paper",
                            yanchor="bottom", text=f"{tag}{int(e['event_id'])}", showarrow=False,
-                           font=dict(size=11, color=T["left"] if left else T["right"] if right else T["muted"],
+                           font=dict(size=12, color=T["left_text"] if left else T["right_text"] if right else T["muted"],
                                      family=FONT_FAMILY))
     return fig
 
@@ -375,9 +378,10 @@ def fig_still_segments(df, segments, height=320):
     for c, colr, dash in (("ax_g", T["signal"], None), ("ay_g", T["left"], None), ("az_g", T["right"], None)):
         fig.add_trace(_sc(t, df[c], c, colr, dash=dash))
     apply_template(fig, height=height, y_title="raw accelerometer (g)", x_title="time (s)")
+    _legend_below(fig)
     for k, s in enumerate(segments, start=1):
         fig.add_vrect(x0=s.t0, x1=s.t1, fillcolor=T["grid"], opacity=1.0, line_width=0, layer="below")
-        fig.add_annotation(x=(s.t0 + s.t1) / 2, y=1.0 + 30.0 / height, xref="x", yref="paper",
+        fig.add_annotation(x=(s.t0 + s.t1) / 2, y=1.0 + 4.0 / height, xref="x", yref="paper",
                            yanchor="bottom", text=f"still {k}", showarrow=False,
                            font=dict(size=11, color=T["muted"], family=FONT_FAMILY))
     return fig
