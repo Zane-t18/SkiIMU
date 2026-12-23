@@ -315,3 +315,209 @@ def short_path(motion: pd.DataFrame, t0: float, t1: float, mode: str = "free", b
             "straight-line motion at the start of the window.")
     path = pd.DataFrame({"t_s": tt, "x_m": p[:, 0], "y_m": p[:, 1], "z_m": p[:, 2]})
     return path, {"duration_s": T, "error_m": err, "note": note}
+
+
+# ================================================================== turn phases (pre-turn / true turn / exit)
+# Added for the turn measurement.  Everything below is an ESTIMATE built on the heading rate above.
+# Heading rate check: motion_from_timeline() differentiates the heading of the quaternion
+# (atan2(R10, R00) = the Z-Y-X Euler yaw psi), so heading_rate_dps equals (q sin(phi) + r cos(phi)) / cos(theta)
+# computed from ALL THREE gyro axes (p is not needed), up to the 10 Hz smoothing; tests/checks_turn_course.py
+# compares the two numerically.
+def _trapz(y, x):
+    return float(np.trapezoid(y, x) if hasattr(np, "trapezoid") else np.trapz(y, x))
+
+
+def _cross_time(t, y, i0, i1, level=0.0):
+    """Linear-interpolated time where y crosses `level` between samples i0 and i1 (first crossing after i0)."""
+    for k in range(i0, i1):
+        a, b = y[k] - level, y[k + 1] - level
+        if a == 0:
+            return float(t[k])
+        if a * b < 0:
+            return float(t[k] + (t[k + 1] - t[k]) * a / (a - b))
+    return float(t[i1])
+
+
+def edge_changes(motion: pd.DataFrame, hyst_deg: float = 15.0) -> np.ndarray:
+    """Times [s] at which the edge angle goes from one side to the other (ESTIMATE).
+
+    The edge must exceed +hyst_deg on one side AND -hyst_deg on the other, so small wobbles around 0 and wake
+    bumps do not count.  The time is the zero crossing of edge_deg between the two confirmed sides (if the
+    edge wobbles across 0 several times in between, the crossing with the steepest slope is used).
+    A first or last side that is never followed by the opposite side gives no event.  Returns a numpy array."""
+    t = motion["t_s"].to_numpy(float)
+    e = motion["edge_deg"].to_numpy(float)
+    ok = np.isfinite(e) & np.isfinite(t)
+    t, e = t[ok], e[ok]
+    side = np.where(e > hyst_deg, 1, np.where(e < -hyst_deg, -1, 0))
+    conf = np.flatnonzero(side != 0)
+    out = []
+    for a, b in zip(conf[:-1], conf[1:]):
+        if side[a] == side[b]:
+            continue
+        seg_t, seg_e = t[a:b + 1], e[a:b + 1]
+        sc_ = np.flatnonzero(seg_e[:-1] * seg_e[1:] <= 0)
+        if len(sc_) == 0:
+            continue
+        slope = np.abs(seg_e[sc_ + 1] - seg_e[sc_])
+        k = int(sc_[int(np.argmax(slope))])
+        d = seg_e[k + 1] - seg_e[k]
+        out.append(float(seg_t[k] + (seg_t[k + 1] - seg_t[k]) * (0.0 - seg_e[k]) / d) if d != 0 else float(seg_t[k]))
+    return np.array(out, dtype=float)
+
+
+def _hinge_knee(t, y, lo, hi):
+    """Continuous two-line ("hinge") least-squares fit of y(t) on samples lo..hi (inclusive).
+    y(t) = a + b (t - t0) + c max(0, t - tk) with c > 0 (second line steeper) and the second slope > 0.
+    Returns (tk, quality) where quality = 1 - SSE(hinge)/SSE(one line), or (nan, 0) if no admissible knee."""
+    tt, yy = t[lo:hi + 1], y[lo:hi + 1]
+    n = len(tt)
+    if n < 8:
+        return float("nan"), 0.0
+    x = tt - tt[0]
+    A1 = np.column_stack([np.ones(n), x])
+    c1, *_ = np.linalg.lstsq(A1, yy, rcond=None)
+    sse1 = float(np.sum((yy - A1 @ c1) ** 2))
+    best = (float("inf"), float("nan"))
+    for k in range(3, n - 2):
+        tk = x[k]
+        A = np.column_stack([np.ones(n), x, np.maximum(0.0, x - tk)])
+        co, *_ = np.linalg.lstsq(A, yy, rcond=None)
+        if co[2] <= 0 or co[1] + co[2] <= 0:
+            continue
+        sse = float(np.sum((yy - A @ co) ** 2))
+        if sse < best[0]:
+            best = (sse, float(tt[0] + tk))
+    if not np.isfinite(best[1]):
+        return float("nan"), 0.0
+    q = 1.0 - best[0] / sse1 if sse1 > 1e-12 else 0.0
+    return best[1], float(max(0.0, min(1.0, q)))
+
+
+def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str = "knee",
+                rise_frac: float = 0.35, end_frac: float = 0.10, ec_hyst_deg: float = 15.0,
+                use_edge: bool = True, max_cycle_s: float = 6.0, min_knee_quality: float = 0.25) -> pd.DataFrame:
+    """Split each turn into PRE-TURN, TRUE TURN and EXIT (ESTIMATE; heading angles are relative and drift slowly).
+
+    The measured turn starts at the TRUE TURN (the skier sinks and the ski comes round), not at the edge change.
+    `events` (a detector table or manual events) are only SEEDS: for each one the largest |heading rate| inside
+    the event marks which rotation lobe is a turn.  Every window boundary then comes from the motion itself, so
+    the numbers do not change when the detection thresholds change.
+
+    Per seed:
+      cycle window   previous edge change before the peak -> next edge change after it (edge_changes(), needs
+                     both within max_cycle_s; window_source "edge"); otherwise the rotation lobe around the peak
+                     (heading-rate zero crossings, small hysteresis; window_source "lobe").
+      true-turn start  start_method "knee": hinge fit of the heading rate on [cycle start, peak] (see
+                     _hinge_knee); falls back to the first time the rate reaches rise_frac x peak when the fit is
+                     poor (knee_quality < min_knee_quality) or the knee lies outside the window.  start_method
+                     "rise_frac": always the fallback.  The column start_method says which one was used.
+      true-turn end  first time after the peak where |rate| < end_frac x peak, or the cycle end if earlier.
+    Angles are world-heading changes (positive = nose turns left).  pre + turn + exit = cycle exactly.
+
+    Columns: event_id, t_cycle_start_s, t_turn_start_s, t_peak_s, t_turn_end_s, t_cycle_end_s, direction,
+      turn_angle_deg (signed, the headline number), turn_angle_abs_deg, pre_turn_angle_deg, exit_angle_deg,
+      cycle_angle_deg, yaw_only_angle_deg (integral of the ski-frame yaw rate over the same window, for comparison),
+      turn_duration_s, pre_turn_duration_s, peak_heading_rate_dps, mean_edge_deg, peak_edge_deg (signed, at the
+      largest |edge|), peak_nose_pitch_deg (signed, at the largest |pitch|), start_method, knee_quality,
+      window_source."""
+    cols = ["event_id", "t_cycle_start_s", "t_turn_start_s", "t_peak_s", "t_turn_end_s", "t_cycle_end_s",
+            "direction", "turn_angle_deg", "turn_angle_abs_deg", "pre_turn_angle_deg", "exit_angle_deg",
+            "cycle_angle_deg", "yaw_only_angle_deg", "turn_duration_s", "pre_turn_duration_s",
+            "peak_heading_rate_dps", "mean_edge_deg", "peak_edge_deg", "peak_nose_pitch_deg", "start_method",
+            "knee_quality", "window_source"]
+    if start_method not in ("knee", "rise_frac"):
+        raise ValueError("start_method must be 'knee' or 'rise_frac'")
+    ok = motion["valid"].to_numpy(bool) & np.isfinite(motion["heading_rate_dps"].to_numpy(float))
+    if ok.sum() < 20 or len(events) == 0:
+        return pd.DataFrame(columns=cols)
+    t = motion["t_s"].to_numpy(float)[ok]
+    hr = motion["heading_rate_dps"].to_numpy(float)[ok]
+    hd = motion["heading_deg"].to_numpy(float)[ok]
+    edge = motion["edge_deg"].to_numpy(float)[ok]
+    npit = motion["nose_pitch_deg"].to_numpy(float)[ok]
+    yr = np.nan_to_num(motion["yaw_rate_body_dps"].to_numpy(float)[ok])
+    ycum = np.concatenate([[0.0], np.cumsum(0.5 * (yr[1:] + yr[:-1]) * np.diff(t))])
+    ecs = edge_changes(motion, ec_hyst_deg) if use_edge else np.array([])
+    H = lambda x: float(np.interp(x, t, hd))
+    rows = []
+    for _, ev in events.iterrows():
+        t0, t1 = float(ev["t_start_s"]), float(ev["t_end_s"])
+        m = np.flatnonzero((t >= t0) & (t <= t1))
+        if len(m) < 3:
+            continue
+        sg = ev.get("sign", np.nan)
+        sg = float(sg) if sg is not None and np.isfinite(sg) and sg != 0 else 0.0
+        seg = hr[m] * sg if sg else np.abs(hr[m])
+        ip = int(m[int(np.argmax(seg))])
+        peak = float(hr[ip])
+        if abs(peak) < 1e-6:
+            continue
+        s = 1.0 if peak > 0 else -1.0
+        y = s * hr
+        tp = float(t[ip])
+        # ---- cycle window
+        hyst = max(3.0, 0.03 * abs(peak))
+        c0 = c1 = None
+        if len(ecs):
+            prev, nxt = ecs[ecs < tp], ecs[ecs > tp]
+            if len(prev) and len(nxt) and (nxt[0] - prev[-1]) <= max_cycle_s and tp - prev[-1] <= max_cycle_s:
+                c0, c1, src = float(prev[-1]), float(nxt[0]), "edge"
+        if c0 is None:
+            neg = np.flatnonzero(y[:ip] < -hyst)
+            if len(neg):
+                j = int(neg[-1])
+                i2 = j + int(np.argmax(y[j:ip + 1] >= 0))
+                c0 = _cross_time(t, y, j, i2)
+            else:
+                c0 = float(t[0])
+            pos = np.flatnonzero(y[ip:] < -hyst)
+            if len(pos):
+                j = ip + int(pos[0])                       # first confirmed sample on the other side
+                k = ip + int(np.flatnonzero(y[ip:j + 1] >= 0)[-1])      # last sample still >= 0 before it
+                c1 = _cross_time(t, y, k, min(k + 1, len(t) - 1))
+            else:
+                c1 = float(t[-1])
+            src = "lobe"
+        if not (c0 < tp < c1):
+            continue
+        # ---- true-turn start
+        i_c0 = int(np.searchsorted(t, c0))
+        knee, q, used = float("nan"), 0.0, "rise_frac"
+        if start_method == "knee":
+            knee, q = _hinge_knee(t, y, i_c0, ip)
+            if np.isfinite(knee) and q >= min_knee_quality and c0 <= knee < tp:
+                used = "knee"
+            else:
+                knee = float("nan")
+        if used != "knee":
+            thr = rise_frac * abs(peak)
+            idx = np.flatnonzero(y[i_c0:ip + 1] >= thr)
+            if len(idx):
+                k = i_c0 + int(idx[0])
+                knee = _cross_time(t, y - thr, k - 1, k) if k > i_c0 else float(t[k])
+            else:
+                knee = float(t[ip])
+        # ---- true-turn end
+        thr = end_frac * abs(peak)
+        after = np.flatnonzero(y[ip:] < thr)
+        te = float(_cross_time(t, y - thr, ip + int(after[0]) - 1, ip + int(after[0]))) if len(after) and after[0] > 0 else c1
+        te = min(te, c1)
+        # ---- angles and summaries
+        pre, turn, ext = H(knee) - H(c0), H(te) - H(knee), H(c1) - H(te)
+        yawonly = float(np.interp(te, t, ycum) - np.interp(knee, t, ycum))
+        w = np.flatnonzero((t >= knee) & (t <= te))
+        if len(w) < 2:
+            w = np.array([ip])
+        ed, pc = edge[w], npit[w]
+        rows.append({
+            "event_id": int(ev["event_id"]) if "event_id" in ev and np.isfinite(ev["event_id"]) else len(rows) + 1,
+            "t_cycle_start_s": c0, "t_turn_start_s": knee, "t_peak_s": tp, "t_turn_end_s": te, "t_cycle_end_s": c1,
+            "direction": "left" if s > 0 else "right", "turn_angle_deg": turn, "turn_angle_abs_deg": abs(turn),
+            "pre_turn_angle_deg": pre, "exit_angle_deg": ext, "cycle_angle_deg": pre + turn + ext,
+            "yaw_only_angle_deg": yawonly, "turn_duration_s": te - knee, "pre_turn_duration_s": knee - c0,
+            "peak_heading_rate_dps": peak, "mean_edge_deg": float(np.nanmean(ed)),
+            "peak_edge_deg": float(ed[int(np.nanargmax(np.abs(ed)))]),
+            "peak_nose_pitch_deg": float(pc[int(np.nanargmax(np.abs(pc)))]),
+            "start_method": used, "knee_quality": float(q), "window_source": src})
+    return pd.DataFrame(rows, columns=cols)
