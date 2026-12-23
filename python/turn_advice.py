@@ -314,7 +314,7 @@ def advise(turns, context: dict | None = None) -> AdviceReport:
         buoy = str(row.get("buoy", "") or "") if "buoy" in df.columns else ""
         buoy = "" if buoy.lower() in ("nan", "none") else buoy
         low_conf = (str(row.get("start_method", "")) == "rise_frac"
-                    or str(row.get("window_source", "")) == "lobe")
+                    or str(row.get("window_source", "")).startswith("lobe"))   # "lobe" or "lobe_open"
         n_fallback += int(low_conf)
 
         def add(cat, level, obs, why, sug, basis, rule, dev=0.0):
@@ -593,9 +593,11 @@ def _buoy_rules(df, rep, ctx, calibrated, add):
         m = (nums > 0) & np.isfinite(v)
         if m.sum() < 5 or len(set(nums[m])) < 4:
             return
-        x, y = nums[m].astype(float), v[m]
+        # Compare SIZES: signed columns (edge: + right turns, - left turns) would average to about 0
+        # and turn a small drift into thousands of percent.
+        x, y = nums[m].astype(float), np.abs(v[m])
         med = float(np.median(y))
-        if med <= 0:
+        if med < 1.0:
             return
         slope = np.polyfit(x, y, 1)[0]
         change = slope * (x.max() - x.min()) / med * 100

@@ -123,7 +123,7 @@ def check_turn_exact():
     assert abs(tq.pre_turn_angle_deg + tq.turn_angle_deg + tq.exit_angle_deg - tq.cycle_angle_deg) < 0.01
     # (e) without edge changes it uses the rotation lobe
     tl2 = m3.turn_phases(mo, ev, use_edge=False).iloc[0]
-    assert tl2.window_source == "lobe" and abs(tl2.t_turn_start_s - tr["knee"]) < 0.15, (tl2.window_source, tl2.t_turn_start_s)
+    assert tl2.window_source in ("lobe", "lobe_open") and abs(tl2.t_turn_start_s - tr["knee"]) < 0.15, (tl2.window_source, tl2.t_turn_start_s)
 
 
 def check_edge_changes_hysteresis():
@@ -238,7 +238,7 @@ def check_course_pass():
     for lab in ["1", "2", "3", "4", "5", "6"]:
         e = buoys[buoys["buoy"] == lab].iloc[0]
         werr.append(float(e.width_at_buoy_m - tt[lab]["width_at_buoy_m"]))
-    print(f"      course_pass: path sideways RMS error {rms:.2f} m (max {mx:.2f}); along-course RMS {rmsx:.2f} m (not asserted); "
+    print(f"      course_pass: SYNTHETIC check (not validated on water): path sideways RMS error {rms:.2f} m (max {mx:.2f}); along-course RMS {rmsx:.2f} m (not asserted); "
           f"width-at-buoy error m {np.round(werr, 2).tolist()} (max {np.max(np.abs(werr)):.2f}); "
           f"outside 11.5 m: {buoys['outside'].tolist()}")
     assert rms < 1.0 and mx < 1.8, f"sideways error RMS {rms:.2f}, max {mx:.2f} m"
@@ -249,8 +249,62 @@ def check_course_pass():
     assert all(side_ok), "buoy sides do not match the truth"
 
 
+# ------------------------------------------------------------------ review fixes
+def _flat_motion(t, hr, edge=None, valid=None):
+    n = len(t)
+    hd = np.concatenate([[0.0], np.cumsum(0.5 * (hr[1:] + hr[:-1]) * np.diff(t))])
+    return pd.DataFrame({"t_s": t, "valid": np.ones(n, bool) if valid is None else valid, "heading_rate_dps": hr,
+                         "heading_deg": hd, "edge_deg": np.zeros(n) if edge is None else edge,
+                         "nose_pitch_deg": np.zeros(n), "yaw_rate_body_dps": hr})
+
+
+def check_isolated_lobe_window_is_capped():
+    t = np.arange(0, 10, 0.01)
+    hr = 150.0 * np.exp(-0.5 * ((t - 5.0) / 0.5) ** 2)                 # one positive lobe, never changes sign
+    mo = _flat_motion(t, hr)
+    ev = pd.DataFrame({"event_id": [1], "t_start_s": [4.3], "t_end_s": [5.7], "sign": [1.0]})
+    tp = m3.turn_phases(mo, ev, max_cycle_s=6.0)
+    assert len(tp) == 1, tp
+    r = tp.iloc[0]
+    span = r.t_cycle_end_s - r.t_cycle_start_s
+    assert span <= 6.0 + 1e-6, f"cycle window {r.t_cycle_start_s:.2f}-{r.t_cycle_end_s:.2f} s is the whole recording"
+    assert r.window_source == "lobe_open" and np.isnan(r.pre_turn_angle_deg) and np.isnan(r.exit_angle_deg), r
+    print(f"      lobe cap: window {r.t_cycle_start_s:.2f}-{r.t_cycle_end_s:.2f} s ({span:.1f} s), marked {r.window_source}")
+
+
+def check_edge_changes_ignore_invalid_samples():
+    t = np.arange(0, 6, 0.01)
+    e = np.where(t < 2.0, -40.0, 40.0).astype(float)
+    valid = np.ones(len(t), bool)
+    e[(t > 4.0) & (t < 4.5)] = -40.0                    # a glitch back across zero, but flagged invalid
+    valid[(t > 4.0) & (t < 4.5)] = False
+    ec = m3.edge_changes(pd.DataFrame({"t_s": t, "edge_deg": e, "valid": valid}))
+    assert len(ec) == 1 and abs(ec[0] - 2.0) < 0.05, ec
+
+
+def check_unmeasurable_seed_is_counted_and_empty_events():
+    t = np.arange(0, 10, 0.01)
+    hr = 150.0 * np.exp(-0.5 * ((t - 5.0) / 0.5) ** 2)
+    mo = _flat_motion(t, hr)
+    ev = pd.DataFrame({"event_id": [1, 2], "t_start_s": [4.3, 20.0], "t_end_s": [5.7, 21.0], "sign": [1.0, 1.0]})
+    tp = m3.turn_phases(mo, ev)
+    assert len(tp) == 1 and tp.attrs.get("skipped_seeds") == 1, (len(tp), tp.attrs)
+    empty = m3.turn_phases(mo, ev.iloc[0:0])
+    assert len(empty) == 0 and "t_turn_start_s" in empty.columns and "window_source" in empty.columns
+
+
+def check_unreliable_segment_flag():
+    t = np.arange(0, 3.0, 0.02)
+    h = np.full(len(t), 1.9)                          # ski points 109 deg off the course: no heading offset in +-70 deg closes beta
+    off, good = co._segment_offset(t, h, 0, len(t) - 1, 19.0, 16.1)
+    assert good is False, (off, good)
+    h2 = np.full(len(t), 0.05)
+    assert co._segment_offset(t, h2, 0, len(t) - 1, 19.0, 16.1)[1] is True
+
+
 ALL_CHECKS = [check_turn_exact, check_edge_changes_hysteresis, check_turn_threshold_independent, check_assign_buoys,
-              check_course_pass]
+              check_course_pass, check_isolated_lobe_window_is_capped, check_edge_changes_ignore_invalid_samples,
+              check_unmeasurable_seed_is_counted_and_empty_events, check_unreliable_segment_flag]
 
 if __name__ == "__main__":
     for fn in ALL_CHECKS:

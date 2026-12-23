@@ -120,7 +120,27 @@ def check_asymmetry_and_fallback_and_frame():
     assert tops[0].level == "watch"
 
 
+def check_signed_edge_trend_and_lobe_open():
+    """Signed edge (+ right, - left) must not blow up the buoy trend (was 'shrinks about 4714 %');
+    a real growth in edge SIZE is reported with a sensible percentage; 'lobe_open' windows count as low confidence."""
+    t = make_turns()
+    t["peak_edge_deg"] = [45.0, -46.0, 44.0, -47.0, 45.0, -46.0]          # steady size, alternating sign
+    rep = ta.advise(t, ctx())
+    tr = [i for i in rep.items if i.rule == "trend_edge"]
+    assert not tr, f"steady edge size reported as a trend: {[i.observation for i in tr]}"
+    t["peak_edge_deg"] = [40.0, -42.0, 44.0, -46.0, 48.0, -50.0]          # size grows 40 -> 50
+    tr = [i for i in ta.advise(t, ctx()).items if i.rule == "trend_edge"]
+    assert tr and "grows" in tr[0].observation, "growing edge size not reported"
+    pct = float(tr[0].observation.split("about ")[1].split(" %")[0])
+    assert 10 <= pct <= 40, f"edge trend {pct} % is not plausible for 40 -> 50 deg"
+    t2 = make_turns()
+    t2.loc[3, "window_source"] = "lobe_open"
+    assert any(i.rule == "fallback" and i.turn_index == 3 for i in ta.advise(t2, ctx()).items), \
+        "lobe_open window not treated as lower confidence"
+
+
 ALL_CHECKS = [
+    check_signed_edge_trend_and_lobe_open,
     check_symmetric_run_is_quiet,
     check_over_rotation_and_ski_specific_text,
     check_nose_up_needs_calibration,

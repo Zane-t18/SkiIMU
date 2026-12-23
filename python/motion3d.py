@@ -348,6 +348,8 @@ def edge_changes(motion: pd.DataFrame, hyst_deg: float = 15.0) -> np.ndarray:
     t = motion["t_s"].to_numpy(float)
     e = motion["edge_deg"].to_numpy(float)
     ok = np.isfinite(e) & np.isfinite(t)
+    if "valid" in motion.columns:
+        ok &= motion["valid"].to_numpy(bool)                  # same mask as turn_phases
     t, e = t[ok], e[ok]
     side = np.where(e > hyst_deg, 1, np.where(e < -hyst_deg, -1, 0))
     conf = np.flatnonzero(side != 0)
@@ -420,7 +422,9 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
       cycle_angle_deg, yaw_only_angle_deg (integral of the ski-frame yaw rate over the same window, for comparison),
       turn_duration_s, pre_turn_duration_s, peak_heading_rate_dps, mean_edge_deg, peak_edge_deg (signed, at the
       largest |edge|), peak_nose_pitch_deg (signed, at the largest |pitch|), start_method, knee_quality,
-      window_source."""
+      window_source ("edge", "lobe", or "lobe_open" = the lobe was not closed within max_cycle_s / 2 of the peak on
+      one side; pre-turn / exit / cycle angle of the open side are NaN).
+    df.attrs["skipped_seeds"] = how many seeds could not be measured (no peak or no window)."""
     cols = ["event_id", "t_cycle_start_s", "t_turn_start_s", "t_peak_s", "t_turn_end_s", "t_cycle_end_s",
             "direction", "turn_angle_deg", "turn_angle_abs_deg", "pre_turn_angle_deg", "exit_angle_deg",
             "cycle_angle_deg", "yaw_only_angle_deg", "turn_duration_s", "pre_turn_duration_s",
@@ -430,7 +434,10 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
         raise ValueError("start_method must be 'knee' or 'rise_frac'")
     ok = motion["valid"].to_numpy(bool) & np.isfinite(motion["heading_rate_dps"].to_numpy(float))
     if ok.sum() < 20 or len(events) == 0:
-        return pd.DataFrame(columns=cols)
+        empty = pd.DataFrame(columns=cols)
+        empty.attrs["skipped_seeds"] = 0
+        return empty
+    skipped = 0
     t = motion["t_s"].to_numpy(float)[ok]
     hr = motion["heading_rate_dps"].to_numpy(float)[ok]
     hd = motion["heading_deg"].to_numpy(float)[ok]
@@ -445,6 +452,7 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
         t0, t1 = float(ev["t_start_s"]), float(ev["t_end_s"])
         m = np.flatnonzero((t >= t0) & (t <= t1))
         if len(m) < 3:
+            skipped += 1
             continue
         sg = ev.get("sign", np.nan)
         sg = float(sg) if sg is not None and np.isfinite(sg) and sg != 0 else 0.0
@@ -452,6 +460,7 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
         ip = int(m[int(np.argmax(seg))])
         peak = float(hr[ip])
         if abs(peak) < 1e-6:
+            skipped += 1
             continue
         s = 1.0 if peak > 0 else -1.0
         y = s * hr
@@ -459,6 +468,7 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
         # ---- cycle window
         hyst = max(3.0, 0.03 * abs(peak))
         c0 = c1 = None
+        open0 = open1 = False
         if len(ecs):
             prev, nxt = ecs[ecs < tp], ecs[ecs > tp]
             if len(prev) and len(nxt) and (nxt[0] - prev[-1]) <= max_cycle_s and tp - prev[-1] <= max_cycle_s:
@@ -470,16 +480,23 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
                 i2 = j + int(np.argmax(y[j:ip + 1] >= 0))
                 c0 = _cross_time(t, y, j, i2)
             else:
-                c0 = float(t[0])
+                c0, open0 = float(t[0]), True
             pos = np.flatnonzero(y[ip:] < -hyst)
             if len(pos):
                 j = ip + int(pos[0])                       # first confirmed sample on the other side
                 k = ip + int(np.flatnonzero(y[ip:j + 1] >= 0)[-1])      # last sample still >= 0 before it
                 c1 = _cross_time(t, y, k, min(k + 1, len(t) - 1))
             else:
-                c1 = float(t[-1])
-            src = "lobe"
+                c1, open1 = float(t[-1]), True
+            # an isolated lobe must not swallow the whole recording: at most max_cycle_s/2 either side of the peak
+            half = 0.5 * max_cycle_s
+            if c0 < tp - half:
+                c0, open0 = tp - half, True
+            if c1 > tp + half:
+                c1, open1 = tp + half, True
+            src = "lobe_open" if (open0 or open1) else "lobe"
         if not (c0 < tp < c1):
+            skipped += 1
             continue
         # ---- true-turn start
         i_c0 = int(np.searchsorted(t, c0))
@@ -505,6 +522,9 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
         te = min(te, c1)
         # ---- angles and summaries
         pre, turn, ext = H(knee) - H(c0), H(te) - H(knee), H(c1) - H(te)
+        if src == "lobe_open":                       # a side that never closed has no meaningful pre / exit value
+            pre = float("nan") if open0 else pre
+            ext = float("nan") if open1 else ext
         yawonly = float(np.interp(te, t, ycum) - np.interp(knee, t, ycum))
         w = np.flatnonzero((t >= knee) & (t <= te))
         if len(w) < 2:
@@ -520,7 +540,9 @@ def turn_phases(motion: pd.DataFrame, events: pd.DataFrame, *, start_method: str
             "peak_edge_deg": float(ed[int(np.nanargmax(np.abs(ed)))]),
             "peak_nose_pitch_deg": float(pc[int(np.nanargmax(np.abs(pc)))]),
             "start_method": used, "knee_quality": float(q), "window_source": src})
-    return pd.DataFrame(rows, columns=cols)
+    out = pd.DataFrame(rows, columns=cols)
+    out.attrs["skipped_seeds"] = skipped
+    return out
 
 
 # ================================================================== turn seeds from the heading rate, pre-turn braking

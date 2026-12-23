@@ -172,7 +172,9 @@ def wake_centre_times(tl_or_motion, turns_df: pd.DataFrame) -> pd.DataFrame:
 # ------------------------------------------------------------------ path estimate
 def _integrate_beta(t, psi, i0, i1, L, vb, beta0=0.0):
     """Integrate db/dt = vb sin(psi) / (L cos(b + psi)) from sample i0 to i1 (step +1 or -1).  Returns beta array
-    for the samples i0..i1 (inclusive, in that order).  Midpoint rule; denominator guarded."""
+    for the samples i0..i1 (inclusive, in that order).  Midpoint rule; denominator guarded.
+    LIMIT: the guard cos(beta + psi) >= 0.2 caps the rope-angle rate, so at very large rope angles (beta + psi
+    beyond about 78 deg) the integration is deliberately slowed and the path is distorted there."""
     step = 1 if i1 >= i0 else -1
     idx = list(range(i0, i1 + step, step))
     b = np.empty(len(idx))

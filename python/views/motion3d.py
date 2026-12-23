@@ -94,7 +94,14 @@ def _ski_traces(ski_name: str):
     return out
 
 
-def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float, ski_name: str = "Simple board"):
+# camera presets: the nose points along +x at the start, z is up, the ski sits at the centre
+CAMERAS = {"Behind": dict(x=-0.80, y=-0.34, z=0.66),     # behind and above (about 40 deg up): outline + travel direction
+           "Above": dict(x=-0.08, y=-0.13, z=1.05),     # nearly straight down: the whole outline
+           "Side": dict(x=0.0, y=-1.0, z=0.28)}        # from the skier's right: nose points to the right of the screen
+VIEW_NAMES = list(CAMERAS)
+
+
+def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float, ski_name: str = "Simple board", view: str = "Behind"):
     """Plotly figure: the ski at the centre of a translucent water plane, with the path of its nose direction on
     a unit sphere (a smooth line coloured by time), and Plotly frames (play/pause + time slider).
     Returns (fig, n_frames)."""
@@ -156,7 +163,7 @@ def build_3d_figure(motion: pd.DataFrame, t0: float, t1: float, ski_name: str = 
         height=520, margin=dict(l=0, r=0, t=0, b=112), paper_bgcolor=TOKENS["surface"], showlegend=False,
         scene=dict(xaxis=ax, yaxis=ax, zaxis=dict(ax, range=[-0.6, 0.6]), aspectmode="manual",
                    aspectratio=dict(x=1, y=1, z=0.57), bgcolor=TOKENS["surface"],
-                   camera=dict(eye=dict(x=-0.62, y=-0.62, z=0.3), center=dict(x=0, y=0, z=-0.02))),
+                   camera=dict(eye=CAMERAS.get(view, CAMERAS["Behind"]), center=dict(x=0, y=0, z=-0.04))),
         updatemenus=[dict(type="buttons", direction="left", x=0.0, y=-0.01, xanchor="left", yanchor="top",
                           pad=dict(t=6, r=8, b=6, l=2), showactive=False, **btn, buttons=[
                               dict(label="  ▶  Play  ", method="animate",
@@ -266,8 +273,13 @@ def _buoy_rate_chart(motion, r):
             fig.add_annotation(x=(a + b) / 2, y=1.0, yref="paper", yanchor="bottom", text=name, showarrow=False,
                                font=dict(size=11, color=TOKENS["text2"]))
     fig.add_vline(x=float(r["t_turn_start_s"]), line=dict(color=TURN_C, width=2, dash="dot"))
-    fig.add_annotation(x=float(r["t_turn_start_s"]), y=0.02, yref="paper", yanchor="bottom", xanchor="left",
-                       text=" knee: the turn starts", showarrow=False, font=dict(size=11, color=TURN_C))
+    # left of the knee (the pre-turn, where the curve is near zero), on the side away from the turn's swing:
+    # a right turn swings down, a left turn up
+    top = r["direction"] == "left"
+    fig.add_annotation(x=float(r["t_turn_start_s"]), y=0.97 if top else 0.03, yref="paper",
+                       yanchor="top" if top else "bottom", xanchor="right", text="knee: the turn starts ",
+                       showarrow=False, font=dict(size=11, color=TURN_C),
+                       bgcolor="rgba(255,255,255,0.75)")
     fig.update_xaxes(range=[c0 - pad, c1 + pad])
     fig.update_layout(margin=dict(b=96))
     return fig
@@ -281,7 +293,7 @@ def _buoy_edge_chart(motion, r):
                              line=dict(color=TOKENS["left"], width=2), hovertemplate="%{y:.0f}"))
     fig.add_trace(go.Scatter(x=m["t_s"], y=m["nose_pitch_deg"], name="nose pitch (+ = nose up)", mode="lines",
                              line=dict(color=TOKENS["muted"], width=1.5, dash="dot"), hovertemplate="%{y:.0f}"))
-    apply_template(fig, height=250, y_title="angle (°)")
+    apply_template(fig, height=290, y_title="angle (°)")
     sp._legend_below(fig)
     fig.add_vline(x=float(r["t_turn_start_s"]), line=dict(color=TURN_C, width=2, dash="dot"))
     fig.update_xaxes(range=[c0 - 0.25, c1 + 0.25])
@@ -314,8 +326,30 @@ def _compare_chart(motion, phases, labels, sel):
     return fig
 
 
-def _course_map(path, bdf, phases, labels, sel, zoom):
-    """Top view of the course, to scale (1 m = 1 m on both axes), with the ESTIMATED skier path coloured by phase."""
+def _unreliable_spans(path) -> list:
+    """[(x_from_m, x_to_m)] along the course for each run of samples whose centre-line offset could not be solved
+    (path['reliable'] False).  Empty when every segment is reliable."""
+    if "reliable" not in path.columns or len(path) == 0:
+        return []
+    bad = ~path["reliable"].to_numpy(bool) & np.isfinite(path["x_m"].to_numpy(float))
+    spans, i, n = [], 0, len(path)
+    x = path["x_m"].to_numpy(float)
+    while i < n:
+        if bad[i]:
+            j = i
+            while j + 1 < n and bad[j + 1]:
+                j += 1
+            spans.append((float(np.nanmin(x[i:j + 1])), float(np.nanmax(x[i:j + 1]))))
+            i = j + 1
+        else:
+            i += 1
+    return spans
+
+
+def _course_map(path, bdf, phases, labels, sel, zoom, stretch=1.0, tall=False):
+    """Top view of the course with the ESTIMATED skier path coloured by phase. 1 m = 1 m on both axes unless
+    `stretch` > 1 (the sideways axis is drawn that many times larger, so the paths between buoys are easier to see).
+    `tall`: the course runs down the screen (entrance at the top) instead of across it."""
     fig = go.Figure()
     px, pt = path["x_m"].to_numpy(float), path["t_s"].to_numpy(float)
     py = path["y_m"].to_numpy(float)
@@ -348,6 +382,11 @@ def _course_map(path, bdf, phases, labels, sel, zoom):
                                  hovertemplate=f"buoy {j + 1}: {bx[j]:.0f} m along, {ys} m from the centre line<extra></extra>"))
     fig.add_trace(go.Scatter(x=px, y=py, mode="lines", line=dict(color="#CBD2DC", width=1.2), hoverinfo="skip",
                              name="estimated path (between turns)"))
+    rel = path["reliable"].to_numpy(bool) if "reliable" in path.columns else np.ones(len(path), bool)
+    if (~rel).any():                       # segments the rope model could not pin to the centre line: dashed, amber
+        fig.add_trace(go.Scatter(x=np.where(rel, np.nan, px), y=np.where(rel, np.nan, py), mode="lines",
+                                 line=dict(color="#C98A1B", width=2.5, dash="dot"), hoverinfo="skip",
+                                 name="less reliable segment"))
     shown = set()
     for i in range(len(phases)):
         r = phases.iloc[i]
@@ -359,9 +398,11 @@ def _course_map(path, bdf, phases, labels, sel, zoom):
             first = name not in shown and not faded
             if first:
                 shown.add(name)
-            fig.add_trace(go.Scatter(x=px[m], y=py[m], mode="lines", line=dict(color=col, width=2.2 if faded else 4),
+            shaky = bool((~rel[m]).mean() > 0.5)
+            fig.add_trace(go.Scatter(x=px[m], y=py[m], mode="lines",
+                                     line=dict(color=col, width=2.2 if faded else 4, dash="dot" if shaky else "solid"),
                                      opacity=0.3 if faded else 1.0, name=name, legendgroup=name, showlegend=first,
-                                     hovertemplate=f"{labels[i]} {name}<br>x %{{x:.1f}} m, y %{{y:.1f}} m<extra></extra>"))
+                                     hovertemplate=f"{labels[i]} {name}<br>along %{{x:.1f}} m, sideways %{{y:.1f}} m<extra></extra>"))
         kn = float(r["t_turn_start_s"])
         if pt[0] <= kn <= pt[-1]:
             knee_leg = not faded and "knee" not in shown
@@ -389,12 +430,31 @@ def _course_map(path, bdf, phases, labels, sel, zoom):
         xr = [xc - 45, xc + 45]
     else:
         xr = [max(X0, float(px[ok].min()) - 8) if ok.any() else X0, min(X1, float(px[ok].max()) + 8) if ok.any() else X1]
-    apply_template(fig, height=420 if (zoom and sel != "All") else 270, y_title="sideways, + = left (m)",
-                   x_title="along the course (m), 0 = entrance gate")
-    fig.update_layout(hovermode="closest", showlegend=True)
-    sp._legend_below(fig)
-    fig.update_xaxes(range=xr, constrain="domain")
-    fig.update_yaxes(range=[-17, 17], scaleanchor="x", scaleratio=1, constrain="domain")
+    zoomed = bool(zoom and sel != "All")
+    yr = [-17, 17]
+    along_t, side_t = "along the course (m), 0 = entrance gate", "sideways, + = left (m)"
+    if not tall:
+        h = 440 if zoomed else (330 + 62 * stretch if stretch > 1 else 270)
+        apply_template(fig, height=int(h), y_title=side_t, x_title=along_t)
+        fig.update_layout(hovermode="closest", showlegend=True)
+        sp._legend_below(fig)
+        fig.update_xaxes(range=xr, constrain="domain")
+        fig.update_yaxes(range=yr, scaleanchor="x", scaleratio=stretch, constrain="domain")
+    else:
+        # rotate the picture a quarter turn: along-course runs down the screen, the skier's left is screen right
+        for tr in fig.data:
+            tr.x, tr.y = tr.y, tr.x
+            if tr.hovertemplate:
+                tr.hovertemplate = (tr.hovertemplate.replace("%{x", "@@").replace("%{y", "%{x").replace("@@", "%{y"))
+            if tr.textposition == "top center":
+                tr.textposition = "middle right"
+            elif tr.textposition == "bottom center":
+                tr.textposition = "middle left"
+        apply_template(fig, height=int(560 if zoomed else 880), y_title=along_t, x_title=side_t)
+        fig.update_layout(hovermode="closest", showlegend=True)
+        sp._legend_below(fig)
+        fig.update_xaxes(range=[-23, 23], constrain="domain")      # room for the width labels beside the buoys
+        fig.update_yaxes(range=[xr[1], xr[0]], scaleanchor="x", scaleratio=1.0 / stretch, constrain="domain")
     fig.update_layout(margin=dict(b=96))
     return fig
 
@@ -422,6 +482,7 @@ def _pass_changed():
     stem = ss.get("_m3d_pass_stem")
     if not stem:
         return
+    ss["_m3d_pass_open"] = True                          # the user is editing: keep the expander open
     d = {"ski": ss.get("m3d_ski"), "speed_kmh": ss.get("m3d_speed"), "rope": ss.get("m3d_rope"),
          "buoy1_turn": ss.get("m3d_b1")}
     ss.setdefault("_m3d_pass_store", {})[stem] = d
@@ -453,6 +514,15 @@ def _pass_load(stem, meta, persist_file):
     return d
 
 
+def _pass_known(stem, meta, persist_file) -> bool:
+    """True when the pass settings come from somewhere (recording meta, this session's edits, a saved pass file)."""
+    if st.session_state.get("_m3d_pass_store", {}).get(stem) is not None:
+        return True
+    if persist_file and Path(persist_file).exists():
+        return True
+    return any(meta.get(k) not in (None, "") for k in ("boat_speed_kph", "rope_length_m"))
+
+
 def _meta_for(path) -> dict:
     try:
         f = Path(path).with_name(Path(path).stem + ".meta.json")
@@ -463,7 +533,8 @@ def _meta_for(path) -> dict:
 
 def _on_water(path, meta) -> bool | None:
     """True for the SYNTHETIC course pass or when the meta file says so; False for bench / other demo files; else None."""
-    if path is not None and "course_pass" in str(path).lower():
+    if path is not None and (Path(path).stem == "DEMO_course_pass"
+                             or "slalom course pass" in str(meta.get("technique_focus", "")).lower()):
         return True
     if is_demo():
         return False
@@ -524,7 +595,7 @@ def _buoy_tiles(r, calibrated, truth):
     wb = r.get("width_at_buoy_m", np.nan)
     tiles = [("Turn angle (°)", fmt_angle(r["turn_angle_abs_deg"]), r["direction"] + " turn",
               "How far the ski turns from the knee to the end of the fast rotation."),
-             ("Pre-turn", f"{r['pre_turn_duration_s']:.2f} s", f"{abs(r['pre_turn_angle_deg']):.0f}° of heading",
+             ("Pre-turn", f"{r['pre_turn_duration_s']:.2f} s", f"{_f(abs(r['pre_turn_angle_deg']))}° of heading",
               "The gentle arc in toward the buoy before you sink."),
              ("Peak rotation (°/s)", fmt_angle(abs(r["peak_heading_rate_dps"])), None, "How fast the ski swings round."),
              ("Peak edge (°)", fmt_angle(abs(r["peak_edge_deg"])), None if calibrated else "not calibrated",
@@ -701,22 +772,27 @@ def page_motion3d():
 
     # ---- turn phases, buoy labels, pass settings
     phases = m3.turn_phases(motion, events)
+    skipped_seeds = int(phases.attrs.get("skipped_seeds", 0))
     if len(phases):
         phases = phases.sort_values("t_peak_s").reset_index(drop=True)
         phases = phases[~(phases["t_peak_s"].diff().abs() < 0.3)].reset_index(drop=True)   # two seeds on one rotation
     meta = _meta_for(path_for_meta) if up is None else {}
     on_water = _on_water(path_for_meta if up is None else None, meta)
     stem = Path(label).stem
+    skey = f"{'demo' if is_demo() else 'own'}:{stem}"        # a demo file and an own file of the same name stay apart
     persist = "" if (up is not None or is_demo()) else str(ROOT / "annotations" / f"{stem}.pass.json")
     keys = ("m3d_ski", "m3d_speed", "m3d_rope", "m3d_b1")
-    if ss.get("_m3d_pass_stem") != stem or any(k not in ss for k in keys):
-        d0 = _pass_load(stem, meta, persist)
-        ss["_m3d_pass_stem"], ss["_m3d_pass_file"] = stem, persist
+    if ss.get("_m3d_pass_stem") != skey or any(k not in ss for k in keys):
+        d0 = _pass_load(skey, meta, persist)
+        ss["_m3d_pass_open"] = not _pass_known(skey, meta, persist)
+        ss["_m3d_pass_stem"], ss["_m3d_pass_file"] = skey, persist
         ss["m3d_ski"], ss["m3d_speed"], ss["m3d_rope"], ss["m3d_b1"] = d0["ski"], d0["speed_kmh"], d0["rope"], d0["buoy1_turn"]
     b1_opts = ["Auto"] + list(range(1, len(phases) + 1))
     if ss.get("m3d_b1") not in b1_opts:
         ss["m3d_b1"] = "Auto"
-    with st.expander("Pass settings: ski, boat speed, rope, which turn is buoy 1", expanded=True):
+    pass_label = (f"Pass: {ss['m3d_ski']} · {ss['m3d_speed']} km/h · {ss['m3d_rope']} · "
+                  f"buoy 1 = {'auto' if ss['m3d_b1'] == 'Auto' else 'turn ' + str(ss['m3d_b1'])}")
+    with st.expander(pass_label, expanded=bool(ss.get("_m3d_pass_open", True))):
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             ski_name = st.selectbox("Ski", sm.ski_choices(), key="m3d_ski", on_change=_pass_changed,
@@ -786,6 +862,11 @@ def page_motion3d():
         chip_row(chips)
     if use_R is None and not demo_mount:
         st.caption("Angles are only right if the board sits with its X axis forward, Y to the skier's left and Z up.")
+    if skipped_seeds > 0:
+        st.caption(f"{skipped_seeds} turn{'s' if skipped_seeds != 1 else ''} could not be measured "
+                   "(no clear rotation peak or window), so they are missing below.")
+    if len(phases) and (phases["window_source"] == "lobe_open").any():
+        st.caption("Some turns have no edge change on one side; their pre-turn / exit angle is left blank.")
     if manual:
         st.caption("Manual-events mode: using the SAVED hand-marked turns (unsaved edits on Analyze are not seen here).")
 
@@ -841,7 +922,10 @@ def page_motion3d():
                 t0b, t1b = float(brow["t_cycle_start_s"]) - 0.1, float(brow["t_cycle_end_s"]) + 0.1
             else:
                 t0b, t1b = w0, w1
-            fig3d, nfr = build_3d_figure(motion, t0b, t1b, ski_name)
+            view = st.radio("View", VIEW_NAMES, horizontal=True, key="m3d_view", label_visibility="collapsed",
+                            help="Camera for the 3D view: from behind and above, straight above, or from the side. "
+                                 "You can also drag to rotate.")
+            fig3d, nfr = build_3d_figure(motion, t0b, t1b, ski_name, view or "Behind")
             if fig3d is None:
                 st.warning("Not enough valid data in this window for a 3D view.")
             else:
@@ -905,10 +989,31 @@ def page_motion3d():
                         'corrected at each wake crossing; not GPS.</span>' + (' <b>SYNTHETIC data.</b>' if synth else ""),
                         unsafe_allow_html=True)
             zoom = False
-            if brow is not None:
-                zoom = st.toggle("Zoom to the selected buoy", value=True, key="m3d_zoom")
-            show_fig(_course_map(path, bdf, phases, labels, buoy, zoom))
-            st.caption(f"To scale (1 m is the same on both axes). Course: gate to buoy 1 = 27 m, buoy to buoy = 41 m, "
+            c_z, c_s, c_o = st.columns([2, 3, 3])
+            with c_z:
+                if brow is not None:
+                    zoom = st.toggle("Zoom to the selected buoy", value=True, key="m3d_zoom")
+            zoomed = bool(zoom and brow is not None)
+            with c_s:
+                scale_pick = st.radio("Sideways scale", ["×3 (easier to read)", "True scale"], horizontal=True,
+                                      key="m3d_scale", disabled=zoomed,
+                                      help="×3 draws the sideways axis three times larger so the path between buoys is "
+                                           "easy to see; angles look steeper than they are. A zoomed buoy is always true scale.")
+            ua = str(getattr(st.context, "headers", {}).get("User-Agent", "")).lower()
+            with c_o:
+                orient = st.radio("Course runs", ["Across the screen", "Down the screen"], horizontal=True,
+                                  key="m3d_orient", index=1 if ("mobile" in ua or "android" in ua) else 0,
+                                  help="Down the screen suits a phone: the long course fits the tall screen.")
+            stretch = 3.0 if (str(scale_pick).startswith("×3") and not zoomed) else 1.0
+            if stretch > 1:
+                chip_row([("WARN", f"Sideways stretched ×{stretch:g}: angles look steeper than they are")])
+            show_fig(_course_map(path, bdf, phases, labels, buoy, zoom, stretch, str(orient).startswith("Down")))
+            for a_, b_ in _unreliable_spans(path):
+                st.caption(f"The path from {a_:.0f} to {b_:.0f} m along the course could not be fixed to the centre "
+                           "line, so it is less reliable (dotted amber line).")
+            st.caption(("Sideways axis stretched ×3 (choose True scale to compare angles). " if stretch > 1
+                        else "To scale (1 m is the same on both axes). ")
+                       + f"Course: gate to buoy 1 = 27 m, buoy to buoy = 41 m, "
                        f"buoys {co.SKIER_BUOY_OFFSET_M} m from the centre line. Boat {speed} km/h, rope {rope_k} "
                        f"({rope_m:g} m). Blue = pre-turn, orange = true turn, green = exit; diamonds = the knee. "
                        "Numbers = estimated width at each buoy. Buoy 1 is on the skier's left.")

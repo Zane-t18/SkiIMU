@@ -1243,6 +1243,28 @@ def H4_import_never_deletes():
     assert "s1003.csv" in board.files and "s1001.csv" not in board.files      # the corrupted run is never deleted
 
 
+# ---- M1 / M2 / S1 / A1: turn metric + course, 3D motion page, ski models, advice (check modules in tests/checks_*.py)
+def _register_check_module(group, module_name, checks):
+    """Register each check function of a checks_*.py module as its own self-test entry (names like M1_1_turn_exact)."""
+    import importlib
+    sys.path.insert(0, str(ROOT / "tests"))
+    mod = importlib.import_module(module_name)
+    for n, fn in enumerate(getattr(mod, checks), 1):
+        def make(f):
+            def body():
+                f()
+            return body
+        body = make(fn)
+        body.__name__ = f"{group}_{n}_{fn.__name__.replace('check_', '', 1)}"
+        globals()[body.__name__] = test(body)
+
+
+_register_check_module("M1", "checks_turn_course", "ALL_CHECKS")        # true-turn metric, course model, buoys
+_register_check_module("M2", "checks_motion_page", "ALL_CHECKS")        # 3D motion page (AppTest) + motion maths
+_register_check_module("S1", "checks_ski_models", "ALL")                # ski outlines and 3D meshes
+_register_check_module("A1", "checks_turn_advice", "ALL_CHECKS")        # rule-based turn advice
+
+
 def main():
     ensure_demo()
     tests = [v for v in globals().values() if callable(v) and getattr(v, "_is_test", False)]

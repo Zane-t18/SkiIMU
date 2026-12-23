@@ -227,10 +227,39 @@ def check_table_truth_columns():
     assert len(ok) >= 7 and (ok["Turn angle (°)"] - ok["SYNTHETIC truth (°)"]).abs().max() < 8, ok
 
 
+def check_pass_expander_collapsed_label_and_scale_control():
+    at = _page(COURSE)                                   # its meta file gives speed and rope: settings are known
+    _ok(at, "course")
+    ex = [e for e in at.expander if e.label.startswith("Pass:")]
+    assert ex and "58 km/h" in ex[0].label and "buoy 1 = auto" in ex[0].label, [e.label for e in at.expander]
+    assert ex[0].proto.expanded is False, "pass settings should be collapsed once they are known"
+    ms = [s for s in _specs(at) if any(t.get("name") == "skier buoys" for t in s.get("data", []))][0]
+    assert ms["layout"]["yaxis"]["scaleratio"] == 3, ms["layout"]["yaxis"]          # default: sideways stretched x3
+    assert "stretched" in _md(at), "the stretch chip is missing"
+    at = _page(COURSE, m3d_scale="True scale")
+    ms = [s for s in _specs(at) if any(t.get("name") == "skier buoys" for t in s.get("data", []))][0]
+    assert ms["layout"]["yaxis"]["scaleratio"] == 1
+    at = _page(COURSE, m3d_view="Above")
+    _ok(at, "view Above")
+    cam = _specs(at)[0]["layout"]["scene"]["camera"]["eye"]
+    assert cam["z"] > 1.0, cam
+
+
+def check_page_without_turns_does_not_crash():
+    at = _page(COURSE, an_minpeak=5000.0, an_minnet=5000.0)
+    _ok(at, "no turns")
+    import motion3d as m3_
+    mo = m3_.motion_from_timeline(sc.process_session(*(lambda r: (sc.select_session(r)[0], {}, sc.ProcessingConfig()))(
+        sc.load_recording(ROOT / "demo_data" / "DEMO_run_A.csv"))))
+    emp = m3_.turn_phases(mo, pd.DataFrame(columns=["event_id", "t_start_s", "t_end_s", "sign"]))
+    assert len(emp) == 0 and "t_turn_start_s" in emp.columns
+
+
 ALL_CHECKS = [check_heading_seeds_match_yaw_on_runs_ab, check_heading_seeds_find_course_pass_turns,
               check_pre_turn_decel_sign, check_vapor_late_decel_rule, check_page_renders_runs_and_course,
               check_course_pass_buoys_and_map, check_buoy_view_renders, check_each_ski_renders,
-              check_advice_caveats, check_pass_settings_demo_defaults_and_no_file_in_demo, check_table_truth_columns]
+              check_advice_caveats, check_pass_settings_demo_defaults_and_no_file_in_demo, check_table_truth_columns,
+              check_pass_expander_collapsed_label_and_scale_control, check_page_without_turns_does_not_crash]
 
 if __name__ == "__main__":
     bad = 0
