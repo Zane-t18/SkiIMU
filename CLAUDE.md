@@ -20,25 +20,29 @@ Zane is a beginner at coding. Explain changes at the level of ideas (what and wh
 | `arduino/SkiIMU_Logger/` | Uno bench firmware (`.ino`). **Sketch folder name must match the `.ino` name** (Arduino IDE rule). |
 | `arduino/SkiIMU_RP2040/` | On-water firmware + `rowfmt.h` (row formatting shared with the PC test). |
 | `python/` | Analysis library (`ski_core.py`), plots (`ski_plots.py`), dashboard (`dashboard.py`, Streamlit), CLI, logger, RP2040 tools, demo-data generators. |
-| `python/views/` (incl. `motion3d.py` page), `python/motion3d.py` (3D motion estimate), `python/ui_common.py`, `python/.streamlit/config.toml` | One file per dashboard page; shared UI pieces; theme. `config.toml` is read only when Streamlit is started from `python/` (`start_dashboard.bat` does this). |
+| `python/views/` (incl. `home.py`, `motion3d.py` pages), `python/motion3d.py` (3D motion estimate, turn phases), `python/course.py` (course geometry, buoy labels, course path), `python/ski_models.py` (ski shapes), `python/turn_advice.py` (experimental rule-based advice), `python/make_course_demo.py`, `python/ui_common.py`, `python/.streamlit/config.toml` | One file per dashboard page; shared UI pieces; theme. `config.toml` is read only when Streamlit is started from `python/` (`start_dashboard.bat` does this). |
 | `python/DEFINITIONS.md` | Definition of every metric. **Must stay in `python/`**: the dashboard loads it from there. |
-| `tests/` | `test_system.py` (34 checks), `fake_rp2040.py` (simulated logger), `fw_sim/` (Uno firmware run on a PC against a mock IMU), `rowfmt_test.cpp`. |
+| `tests/` | `test_system.py` (72 checks), `fake_rp2040.py` (simulated logger), `fw_sim/` (Uno firmware run on a PC against a mock IMU), `rowfmt_test.cpp`. |
 | `data/raw/` | Real bench recordings (`*.csv` + `*.meta.json`). Never edit or delete; they are the evidence for the notebook. |
 | `data/config`, `data/annotations`, `data/summary` | Mounting calibration, hand-marked turns, saved summaries. |
-| `demo_data/` | **SYNTHETIC** recordings with stored "truth" files (incl. `foot_position/`). |
+| `demo_data/` | **SYNTHETIC** recordings with stored "truth" files (incl. `foot_position/` and `course_pass/`). |
+| `docs/research/` | Research notes (pro slalom turns, ski models, turn-metric definitions draft). |
+| `archive/` | Read-only earlier dashboard designs (v1, v2); not imported. See its README. |
 | `docs/` | `GUIDE.md` (full guide, Parts A–G), `RP2040_SETUP.md`, `SD_Logger_Plan.md` (superseded plan), `DASHBOARD_REDESIGN.md` (current build spec). |
 | `runner/` | `ski_runner.py`: lets a Claude session start a fixed list of bench jobs on the PC (see `runner/README.txt`). |
 
 ## Commands (run from the project root)
-- Self-test (must stay all passed): `python tests/test_system.py` (34 checks; on Windows without g++ the 7 firmware/logger checks skip; GitHub Actions runs all).
+- Self-test (must stay all passed): `python tests/test_system.py` (72 checks; on Windows without g++ the 7 firmware/logger checks skip; GitHub Actions runs all).
 - Dashboard: double-click `start_dashboard.bat` (starts from `python/`, so the theme loads), or `cd python` then `streamlit run dashboard.py`. `streamlit run python/dashboard.py` from the root also works but without the theme file.
 - Install packages: `pip install -r requirements.txt`.
 - Firmware is compiled and uploaded with the **Arduino IDE** (not VS Code). Libraries: SparkFun ICM-20948 1.3.2; RP2040 uses the arduino-pico core 6.3.2 (not Mbed).
 
 ## Dashboard structure
-- Entry point `python/dashboard.py` (sidebar + `st.navigation`); one file per page in `python/views/` (Import, Analyze, 3D motion, Compare, Calibrate, Reference); 3D maths in `motion3d.py` (pure, no streamlit); shared pieces in `ui_common.py`; chart builders in `ski_plots.py`.
+- Entry point `python/dashboard.py` (sidebar + `st.navigation`); one file per page in `python/views/` (Home = default page; Data: Import; Analyse: Analyze, 3D motion, Compare; Setup: Calibrate, Reference); 3D maths in `motion3d.py` and `course.py` (pure, no streamlit); shared pieces in `ui_common.py`; chart builders in `ski_plots.py`.
 - Import logic is reused from `pull_runs.py` functions. **The Import page must never delete runs from the logger** (only `pull_runs.py --delete` does).
-- Import and the new UI are labelled **[SIMULATED]** until bench-tested with the real RP2040. Spec: `docs/DASHBOARD_REDESIGN.md`; screenshots: `docs/images/dashboard/`.
+- Import copy and save were bench-tested with the real RP2040 on 2026-11-29 (s1010, s1011); the "already imported" check after reconnecting is still to be confirmed.
+- 3D motion page (SYNTHETIC/simulated only): turns from the world heading rate, phases pre-turn / true turn / exit, headline Turn angle, buoy pills, tabs Turn by turn / Course map / Compare buoys / Advice / Charts / Table, ski picker. Pass settings are saved to `<data>/annotations/<recording>.pass.json`, never in `data/raw`. Analyze and `ski_core.py` are unchanged.
+- Specs: `docs/DASHBOARD_DESIGN_v3.md` (current), `docs/DASHBOARD_REDESIGN.md` (v2); screenshots `docs/images/dashboard/`. Metric definitions: `python/DEFINITIONS.md`.
 
 ## Rules for changes
 1. **Nothing is called working until it has run.** Label claims compiled / simulated / bench / on-water. Synthetic data must always say SYNTHETIC and never be presented as measured.
@@ -53,7 +57,7 @@ The main session plans, splits work, integrates and does the final review. Deleg
 - `test-runner` (Haiku): run the self-test after every change; returns a short summary.
 - `screenshot-checker` (Haiku): headless screenshots at 1440/390 px, checked against the spec.
 - `code-reviewer` (Sonnet): read-only review of the diff before each commit.
-Current project: dashboard redesign, spec in `docs/DASHBOARD_REDESIGN.md`.
+Current state (branch `turn-metric`): dashboard v3 plus the 3D turn-metric work (true-turn angle, course map, ski shapes, advice) is built and checked only on SYNTHETIC data and exact synthetic cases; nothing is validated on the water. Next: slow-motion video or GPS validation, a mounting calibration for the RP2040 board, confirm the Import reconnect check.
 
 ## Git and GitHub
 - Repository: https://github.com/Zane-t18/SkiIMU (private for now; see notebook N8 for the going-public checklist and licence decision). Default branch `main`.

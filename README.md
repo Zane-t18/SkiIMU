@@ -19,8 +19,12 @@ This page is only the map and the 10-minute quick start.
 | `python/rp2040_bench.py` | Automatic bench tests T1–T7 for the RP2040 logger. |
 | `python/axis_check.py` | Bench test 8: does a 90° hand rotation read as 90°? |
 | `python/dashboard.py` | The analysis dashboard (browser): entry point with the sidebar and the page list. |
-| `python/views/` | One file per dashboard page: Import, Analyze, 3D motion, Compare, Calibrate, Reference. |
+| `python/views/` | One file per dashboard page: Home, Import, Analyze, 3D motion, Compare, Calibrate, Reference. |
 | `python/motion3d.py` | 3D motion ESTIMATE (attitude filter, world heading, edge angle, rough short path); used by the 3D motion page. |
+| `python/course.py` | Official slalom course geometry, buoy labels, centre-line (wake) fixes and the estimated course path (ESTIMATE, not GPS). |
+| `python/ski_models.py` | 3D ski shapes for the 3D page (Simple board, D3 NEO III, D3 ION 4, Radar Vapor Pro) from published or estimated dimensions. |
+| `python/turn_advice.py` | Rule-based, ski-aware turn advice (EXPERIMENTAL, not validated). |
+| `python/make_course_demo.py` | Makes the **synthetic** course pass `demo_data/course_pass/`. |
 | `python/ui_common.py` | Shared dashboard pieces (status chips, number tiles, SYNTHETIC badge, Present mode, chart style). |
 | `python/.streamlit/config.toml` | Dashboard theme and settings (used when started from `python/`, as `start_dashboard.bat` does). |
 | `python/analyze_cli.py` | Same analysis without a browser (text + optional HTML report). |
@@ -32,11 +36,15 @@ This page is only the map and the 10-minute quick start.
 | `python/foot_pressure_analysis.py` | Joins foot-pressure files to the turns saved by the dashboard; correlation + plot. |
 | `data/raw/` | Your recordings land here. |
 | `data/config/mounting.json` | Your saved sensor-mounting calibration. |
-| `data/annotations/` | Turn start/end times you mark by hand. |
+| `data/annotations/` | Turn start/end times you mark by hand, and the 3D page's pass settings (`<recording>.pass.json`). |
 | `data/summary/` | `session_summary.csv` and `turns_all.csv` (one row per session / per turn). |
 | `docs/DASHBOARD_REDESIGN.md` | The agreed spec for the dashboard redesign. |
 | `docs/images/dashboard/` | Screenshots of every dashboard page (demo data, SYNTHETIC) at 1440 px and 390 px. |
 | `demo_data/` | Synthetic example recordings + the "truth" they were made from. |
+| `demo_data/course_pass/` | A **SYNTHETIC** slalom pass (58 km/h, 15 off) with its truth file, for the 3D motion page. |
+| `docs/research/` | Research notes: pro slalom turns, three slalom skis, and the draft turn-metric definitions. |
+| `docs/DASHBOARD_DESIGN_v3.md` | Design notes for dashboard v3 (Home page, sectioned navigation). |
+| `archive/` | Read-only copies of the earlier dashboard designs (v1, v2) with how to run them. Not used by the project. |
 | `demo_data/foot_position/` | The synthetic foot-position sample experiment (see its README). |
 | `tests/test_system.py` | Self-test of the whole software chain (no hardware needed). |
 | `tests/fake_rp2040.py` | A simulated RP2040 logger used to test the Import page without hardware. |
@@ -67,14 +75,15 @@ This page is only the map and the 10-minute quick start.
 
 ## The dashboard
 
-Six pages, in this order: **Import, Analyze, 3D motion, Compare, Calibrate, Reference**. Analyze is the start page.
+Seven pages in four sections: **Home** / **Data**: Import / **Analyse**: Analyze, 3D motion, Compare / **Setup**: Calibrate, Reference. **Home is the start page.**
 
-* **Import:** copies the runs from the RP2040 logger onto the PC and checks them (it never deletes anything on the logger). Tested only against a simulated logger **[SIMULATED]**.
-* **Analyze:** one recording. Number tiles, then tabs *Overview*, *Turns*, *Data quality*, *Session notes*. The **Quality** chip jumps to the Data quality tab; the **Turn detection & filters** panel at the top of the Overview tab holds the filter and turn-detection sliders (with a list of near-miss stretches that were "not counted as turns"); **Settings** holds events auto/manual, bias, channel and display options; **Save to summary** stores the result.
-* **3D motion:** the ski's tilt and heading rebuilt in 3D (an ESTIMATE): a flat-board animation, world heading vs the ski-frame yaw rate, edge angle, a per-turn table, and a rough path inside one turn (drifts within seconds).
+* **Home:** where to start: a card for the newest recording (key numbers, small yaw chart), quick actions, a what-to-do-next list and an honest project-status panel.
+* **Import:** copies the runs from the RP2040 logger onto the PC and checks them (it never deletes anything on the logger). Copy and save were **bench-tested** with the real RP2040 on 2026-11-29 (runs s1010, s1011); the "already imported" check after reconnecting is still to be confirmed.
+* **Analyze:** one recording. Number tiles, then tabs *Overview*, *Turns*, *Data quality*, *Session notes*. Turns are clickable. The **Quality** chip jumps to the Data quality tab; the **Turn detection & filters** panel holds the filter and detection sliders (with a list of near-miss stretches "not counted as turns"); **Settings** holds events auto/manual, bias, channel and display options; **Save to summary** stores the result. Analysis numbers are unchanged by the redesign.
+* **3D motion:** the ski's tilt and heading rebuilt in 3D (an ESTIMATE, **simulated / SYNTHETIC only**). It finds turns from the true (world) heading rate and splits each into pre-turn, true turn and exit; the headline number is the **Turn angle** of the true turn. Pass settings (ski, boat speed, rope, buoy 1) are saved next to your annotations, never in `data/raw`. Buoy pills pick a buoy; tabs: *Turn by turn*, *Course map* (estimated path, not GPS), *Compare buoys*, *Advice* (experimental, rule-based, ski-aware), *Charts*, *Table*. A ski picker draws the board or one of three skis.
 * **Compare:** two sessions side by side, with the list of differences between them.
 * **Calibrate:** the sensor-mounting calibration.
-* **Reference:** what every number means.
+* **Reference:** what every number means (from `python/DEFINITIONS.md`).
 
 The sidebar has a **data-source switch**: **My data** or **Demo · SYNTHETIC** (made-up files for trying the tool; labelled SYNTHETIC wherever they appear). The **Present** toggle hides the settings and download buttons and adds a plain-English caption to every chart, for showing the work to others.
 
@@ -82,14 +91,14 @@ The sidebar has a **data-source switch**: **My data** or **Demo · SYNTHETIC** (
 
 ![Analyze page (demo data, SYNTHETIC)](docs/images/dashboard/analyze_1440.png)
 
-Status: the new dashboard is tested with demo data, automated checks and screenshots (simulated). It has not been used on the water.
+Status: the dashboard is tested with demo data, automated checks and screenshots (simulated). Import copy/save is bench-tested; the 3D motion page, course map and advice are checked only on SYNTHETIC data. Nothing has been used on the water.
 
 ## Check that the software works (no hardware needed)
 
 ```
 python tests/test_system.py
 ```
-Expected last line: `34 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
+Expected last line: `72 passed, 0 failed, 0 skipped` (on Windows without `g++` the 7 firmware/logger checks are skipped).
 
 ## What has and has not been verified
 
@@ -102,6 +111,6 @@ Expected last line: `34 passed, 0 failed, 0 skipped` (on Windows without `g++` t
 * **Compiled:** Uno sketch 28,676 B flash (87.5 %), 1,238 B RAM (60.4 %); RP2040 sketch 106,060 B flash, 206,324 B RAM
   (78 %) with arduino-pico 6.3.2 and SparkFun ICM-20948 library 1.3.2.
 * **In simulation only:** the Uno sketch's fault handling (its real code run on a PC against a software model of the
-  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 34 checks).
+  sensor), and the Python analysis against *synthetic* data (`tests/test_system.py`, 72 checks).
 * **Not verified yet:** axis signs and scale (bench test 8), clock accuracy, drift, behaviour in the waterproof case,
   anything on the water. The foot-pressure sensors are not built; `demo_data/foot_position` is invented data.

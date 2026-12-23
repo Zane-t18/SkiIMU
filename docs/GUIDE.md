@@ -354,12 +354,12 @@ Arduino IDE Serial Monitor → `CALIBRATE`, `START`, … `STOP` → click in the
 1. Double-click `start_dashboard.bat` (or run `streamlit run python/dashboard.py` from the project folder).
 2. A browser tab opens on your own computer (nothing is sent anywhere). Leave the black window open; closing it stops the dashboard.
 
-The dashboard has **five pages**, in this order: **Import, Analyze, Compare, Calibrate, Reference**. **Analyze is the start page** at the plain address (`http://localhost:8501`); the "/analyze" address is not used. The sidebar has the page list, the **data-source switch**, the **Present** toggle and an "Advanced" box with the data-folder path (default `data/`).
+The dashboard has **seven pages** in four sections: **Home**; **Data**: Import; **Analyse**: Analyze, 3D motion, Compare; **Setup**: Calibrate, Reference. **Home is the start page** at the plain address (`http://localhost:8501`). Earlier designs are kept in `archive/` (see its README). The sidebar has the page list, the **data-source switch**, the **Present** toggle and an "Advanced" box with the data-folder path (default `data/`).
 
 * **My data** reads your recordings in `data/`.
 * **Demo · SYNTHETIC** shows made-up files so you can try everything before you have real data. Every page that shows them carries a SYNTHETIC badge.
 
-*Honest status:* the new dashboard look and pages are tested with demo data, the automated checks and screenshots (**[SIMULATED]**). The analysis numbers are unchanged from before. The Import page has only been tested against a simulated logger (see E7).
+*Honest status:* the new dashboard look and pages are tested with demo data, the automated checks and screenshots (**[SIMULATED]**). The analysis numbers are unchanged from before. Import copy and save were bench-tested with the real RP2040 on 2026-11-29; the 3D motion page is checked only on SYNTHETIC data (see E7 and E4b).
 
 ![Analyze page, demo data (SYNTHETIC)](images/dashboard/analyze_1440.png)
 
@@ -399,9 +399,11 @@ All of these are in the **Turn detection & filters** panel at the top of the Ana
 
 ## E4. The dashboard, page by page
 
-**Import** (first in the list; see E7). Reads the runs saved on the RP2040 logger and copies them to `data/raw/` after checking them. **[SIMULATED]**: tested only against a simulated logger. A box called "Other ways to add data" explains Uno recordings (`serial_logger.py`) and lets you look at a dropped CSV once (it is not saved).
+**Home** (start page). A card for the newest recording (key numbers with default settings, a small yaw chart), quick buttons to other pages, a what-to-do-next list and an honest status panel. It changes no data.
 
-**Analyze** (start page)
+**Import** (see E7). Reads the runs saved on the RP2040 logger and copies them to `data/raw/` after checking them. Copy and save were bench-tested with the real RP2040 on 2026-11-29 (runs s1010 and s1011); the "already imported" check after reconnecting is still to be confirmed. A box called "Other ways to add data" explains Uno recordings (`serial_logger.py`) and lets you look at a dropped CSV once (it is not saved).
+
+**Analyze** (turns in the table and charts are clickable)
 1. **Sidebar, Recordings list:** newest first, with a search box. Each row shows name, length, turn count (once analysed) and quality.
 2. **Header:** file name and session, then chips: **SYNTHETIC** (demo only), **Quality: OK / WARN / BAD · N notes** (click it to jump to the *Data quality* tab) and the mounting status. Two buttons: **Settings** and **Save to summary**.
 3. **Turn detection & filters panel** (top of the *Overview* tab, open by default, hidden in Present mode; its title says "defaults" or "changed"). Left, *Filters*: **Low-pass cutoff** (smooths charts and metrics) and **Detection smoothing** (turns are found on an extra-smoothed copy of the rate; higher = less smoothing, so narrow spikes keep more of their height). Right, *Turn detection*: start threshold, boundary threshold, minimum peak rate, minimum duration, minimum total rotation, merge gap. **Reset detection & filters** puts just these back. Because the sliders sit right above the yaw chart you can move one and watch the shaded turns change.
@@ -435,6 +437,24 @@ All of these are in the **Turn detection & filters** panel at the top of the Ana
 
 **Without a browser:** `python python/analyze_cli.py data/raw/FILE.csv --mounting data/config/mounting.json --save --root data --html report.html` prints the same tables, saves the summary, and writes a self-contained HTML report. It uses the same functions, so the numbers match the dashboard.
 
+## E4b. 3D motion: buoys, course map, skis and advice
+
+*Status: SYNTHETIC / simulated only. Everything on this page is an ESTIMATE, checked on made-up data and exact synthetic cases. Nothing is validated on the water.*
+
+**What the turn angle means.** A buoy turn has a gentle part and a sharp part. In the **pre-turn** the ski rolls onto its new edge after the wakes and arcs slowly toward the buoy. The **true turn** starts when the skier sinks (the "knee", where the rotation speed stops creeping and starts rising steeply) and ends when the fast rotation is over. The **Turn angle** is how far the ski's heading changes during the true turn only. The **exit** is what follows until the next edge change. Pre-turn + turn + exit always add up to the whole cycle. The angle is measured about the world vertical, because on a 45-55 degree edge the ski's own yaw gyro under-reads the turn (about 22 % in the exact check; research says up to 36-50 % at 50-60 degrees). Definitions: `python/DEFINITIONS.md`.
+
+**Try it with the made-up course pass**
+1. Double-click `start_dashboard.bat`.
+2. In the sidebar, set the data source to **Demo · SYNTHETIC**.
+3. Open **3D motion** (under *Analyse*).
+4. Pick the recording **DEMO_course_pass** (a SYNTHETIC pass at 58 km/h, 15 off).
+5. Open the **pass settings** and set the ski, boat speed, rope length and which turn is buoy 1. They are saved next to your annotations as `<recording>.pass.json` (never in `data/raw`).
+6. Click a **buoy pill** (Gate, 1 to 6, Exit) to look at one turn.
+7. Go through the tabs: **Turn by turn** (the three phases and the turn angle), **Course map** (estimated top view, a rope-model estimate corrected at each wake crossing, not GPS), **Compare buoys**, **Advice** (experimental, rule-based, ski-aware; levels good / try / watch), **Charts**, **Table**.
+8. Use the **ski picker** to draw the Simple board, D3 NEO III, D3 ION 4 or Radar Vapor Pro Build 2027 (shapes from published or estimated dimensions; no brand artwork).
+
+For your own recordings the board needs a mounting calibration (Calibrate page) for the edge and pitch numbers to be right. Real validation needs slow-motion video (tap the ski on camera to sync the clocks) or GPS.
+
 ## E5. Ski coordinate system and the mounting calibration
 
 **Ski frame (right-handed):** **+X** toward the tip, **+Y** toward the skier's left, **+Z** up out of the top of the ski.
@@ -461,7 +481,7 @@ The chip's own X/Y/Z axes are printed on the breakout. **You do not need them to
 
 ## E7. Import runs from the RP2040 logger
 
-*Status: [SIMULATED]. The Import page is tested only against a simulated logger. It is an open bench test until you run it with the real RP2040.*
+*Status: copy and save were bench-tested with the real RP2040 on 2026-11-29 (runs s1010, s1011). Still to be confirmed on the bench: the "Already imported" marking after unplugging and reconnecting the logger. The page never deletes runs.*
 
 1. Plug the logger into the PC with a **data** USB cable (some cables only charge).
 2. Close the Arduino IDE **Serial Monitor** (and `serial_logger.py`). Only one program can use the port.
