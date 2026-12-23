@@ -1036,7 +1036,7 @@ def G6_motion3d():
         assert at.get("plotly_chart"), "3D motion page drew no chart"
         sel = [s for s in at.selectbox if s.label == "Window"]
         assert sel and len(sel[0].options) == 7, [s.options for s in at.selectbox]
-        assert "SYNTHETIC truth: heading change" in " ".join(str(c) for d in at.dataframe for c in d.value.columns), "truth column missing"
+        assert "SYNTHETIC truth (°)" in " ".join(str(c) for d in at.dataframe for c in d.value.columns), "truth column missing"
         assert "Mounting: from DEMO_mount_cal.csv (SYNTHETIC)" in md_text(at)
         edges = [d.value["Peak edge angle (°)"].abs() for d in at.dataframe if "Peak edge angle (°)" in d.value.columns]
         assert edges and edges[0].min() > 30, edges
