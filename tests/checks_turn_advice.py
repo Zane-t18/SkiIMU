@@ -133,6 +133,16 @@ def check_signed_edge_trend_and_lobe_open():
     assert tr and "grows" in tr[0].observation, "growing edge size not reported"
     pct = float(tr[0].observation.split("about ")[1].split(" %")[0])
     assert 10 <= pct <= 40, f"edge trend {pct} % is not plausible for 40 -> 50 deg"
+    # Signed edges in the per-turn rules: left turns are negative, but -55 deg is a big edge, not a low one
+    t3 = make_turns(n=8)
+    sign = np.where(t3["direction"] == "left", -1.0, 1.0)
+    t3["peak_edge_deg"] = sign * np.array([52.0, 53.0, 55.0, 52.0, 53.0, 54.0, 52.0, 53.0])
+    t3["mean_edge_deg"] = sign * 40.0
+    bad = [i for i in ta.advise(t3, ctx()).items if i.rule in ("edge_low", "edge_slow")]
+    assert not bad, f"signed edge angles flagged as low/slow edge: {[i.observation for i in bad]}"
+    t3.loc[2, "peak_edge_deg"] = -30.0                                     # one genuinely low left-turn edge
+    low = [i for i in ta.advise(t3, ctx()).items if i.rule == "edge_low"]
+    assert low and low[0].turn_index == 2 and "30°" in low[0].observation, "a real low edge on a left turn was missed"
     t2 = make_turns()
     t2.loc[3, "window_source"] = "lobe_open"
     assert any(i.rule == "fallback" and i.turn_index == 3 for i in ta.advise(t2, ctx()).items), \

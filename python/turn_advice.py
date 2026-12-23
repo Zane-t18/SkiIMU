@@ -297,6 +297,14 @@ def advise(turns, context: dict | None = None) -> AdviceReport:
         rep.caveats.append(
             f"Only {len(df)} turns: too few to compare with your own typical turn, so most rules are skipped.")
 
+    # Edge angles arrive signed (+ = right edge down, so left turns are negative). Every rule compares
+    # edge SIZE with the skier's own typical size, so use magnitudes; the turn direction says which edge.
+    edge_cols = [c for c in ("peak_edge_deg", "mean_edge_deg") if c in df.columns]
+    if edge_cols:
+        df = df.copy()
+        for c in edge_cols:
+            df[c] = np.abs(_col(df, c))
+
     refs = {n: _Ref(df, n) for n in (
         "turn_angle_abs_deg", "turn_duration_s", "pre_turn_duration_s", "peak_heading_rate_dps",
         "peak_nose_pitch_deg", "peak_edge_deg", "mean_edge_deg", "yaw_only_angle_deg", "width_at_buoy_m",
